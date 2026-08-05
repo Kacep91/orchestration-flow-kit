@@ -1,0 +1,4 @@
+interface:
+  display_name: "Code Reviewer"
+  short_description: "Packet-first, read-only findings for code changes"
+  default_prompt: "Use $code-reviewer to review an exact packet in one mutually exclusive mode and return findings without writing files."

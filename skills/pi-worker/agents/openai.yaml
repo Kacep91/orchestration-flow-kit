@@ -1,0 +1,7 @@
+interface:
+  display_name: "Pi Worker"
+  short_description: "Run isolated Pi workers from task files"
+  default_prompt: "Use $pi-worker to run this task packet with the specified Pi model and thinking level."
+
+policy:
+  allow_implicit_invocation: true

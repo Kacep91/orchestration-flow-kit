@@ -1,0 +1,7 @@
+interface:
+  display_name: "Systematic Debugging"
+  short_description: "Root-cause debugging for observed failures"
+  default_prompt: "Use $systematic-debugging for an observed bug, regression, failing check, flake, performance symptom, or unexpected output."
+
+policy:
+  allow_implicit_invocation: true

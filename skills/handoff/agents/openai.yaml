@@ -1,0 +1,4 @@
+interface:
+  display_name: "Handoff"
+  short_description: "One incremental packet for code-review handoffs"
+  default_prompt: "Use $handoff and its deterministic updater to maintain one reviewer.task.md from the final diff and validation evidence."
