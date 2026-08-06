@@ -1,4 +1,4 @@
 interface:
   display_name: "Writing Plans"
   short_description: "Compact or wave-based scoped implementation plans"
-  default_prompt: "Use $writing-plans to create the smallest complete implementation plan with explicit allowlists and validation."
+  default_prompt: "Use $writing-plans to create the smallest complete implementation plan with explicit allowlists, validation, and an Approval: PENDING gate; final-plan preparation does not authorize implementation."

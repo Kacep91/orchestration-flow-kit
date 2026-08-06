@@ -61,8 +61,13 @@ flowchart LR
     PM --> V{"Verdict"}
     V -->|"BLOCK"| STOP["Стоп: устранить blocker"]
     V -->|"REVISE"| P
-    V -->|"PASS"| K["Worker packet(s) + evidence"]
-    Q -->|"Нет"| K
+    V -->|"PASS"| FINAL["Подготовить финальный план"]
+    Q -->|"Нет"| FINAL
+    FINAL --> PENDING["Записать Approval: PENDING"]
+    PENDING --> SUMMARY["Approval summary\nПроверенные доказательства + одобряемый scope + следующий путь"]
+    SUMMARY --> APPROVAL{"Явное Approval: APPROVED?"}
+    APPROVAL -->|"Нет / pending"| STOP
+    APPROVAL -->|"Да"| K["Worker packet(s) + evidence"]
 
     K --> SCOPE{"Scope пакетов не пересекается?"}
     SCOPE -->|"Да"| PAR["Владельцы Luna-пакетов параллельно"]
@@ -75,7 +80,7 @@ flowchart LR
     D --> F{"Тот же task-owned fingerprint?"}
     F -->|"Попытки 1–4"| X
     F -->|"Попытка 5"| RP["Sol: новый план"]
-    RP -->|"Новый план"| K
+    RP -->|"Новый план"| FINAL
     RP -->|"Плана нет"| STOP
     F -->|"Другой или внешний"| L["Ledger: reset / non-counting"]
     L --> X
@@ -99,10 +104,10 @@ flowchart LR
     classDef review fill:#3d2b19,stroke:#f0b35b,color:#ffffff;
     classDef artifact fill:#29213f,stroke:#b9a0ff,color:#ffffff;
     classDef stop fill:#4a2025,stroke:#ed8b8b,color:#ffffff;
-    class C,Q,V,E,F,M,N,B,SCOPE control;
+    class C,Q,V,E,F,M,N,B,SCOPE,APPROVAL control;
     class PAR,OWN,X,T,I,BT worker;
     class PM,RP,CR review;
-    class K,H,L artifact;
+    class FINAL,PENDING,SUMMARY,K,H,L artifact;
     class STOP stop;
 ```
 
@@ -112,8 +117,9 @@ flowchart LR
 
 | Этап | Что происходит | Артефакт или ограничение |
 | --- | --- | --- |
-| Plan | Изменение, правка тестов или конфигурации либо расследование ошибки начинается с плана, в котором уже приняты все решения. | `.tasks/<slug>/plan.md` |
-| Packet | Один пакет получает allowlist, контракты, доказательства, шаги и проверки. | `render_worker_packet.py` |
+| Plan | Изменение, правка тестов или конфигурации либо расследование ошибки начинается с плана, в котором уже приняты все решения. `PASS` pre-mortem разрешает только подготовку финального плана. | `.tasks/<slug>/plan.md` |
+| Approve | После финального плана основной поток записывает `Approval: PENDING`, затем отправляет пользователю краткое summary: какие доказательства проверены, какой scope одобряется и куда пойдёт следующая проверка. Только явное пользовательское `Approval: APPROVED` разрешает рендер пакета, dispatch worker, тесты с изменением состояния и правки. Material re-plan повторяет summary и approval; обычные обновления валидации не сбрасывают approval. | Состояние approval и доказательство |
+| Packet | Один пакет получает allowlist, контракты, доказательства, шаги и проверки только после approval. | `render_worker_packet.py` |
 | Implement | Один владелец Luna ведёт связный behavior package от bounded discovery до реализации, точечных проверок и своего цикла исправлений. Независимые пакеты могут выполняться параллельно, если их allowlist и контракты не пересекаются. | Allowlist пакета; параллельные пакеты не меняют один target-файл; отчёт ≤ 1 500 знаков |
 | Validate | После изменения запускаются точечные проверки. Сбой с неизвестной причиной уходит в цикл отладки. | Fingerprint, гипотеза, счётчик и причина сброса |
 | Integrate | Главный поток проверяет результат; для UI запускается проверка в браузере. | Порядок работ и интеграция в основном потоке |

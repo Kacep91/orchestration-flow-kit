@@ -20,9 +20,14 @@ supplied file list, concrete diff or current state, packet, and relevant
 validation ledger. Do not rediscover the repository; use only the packet and
 its one explicitly authorized missing-fact check. Trace changed behavior through
 the callers, contracts, tests, and configuration included in the packet. Check
-correctness, regressions, type safety, coverage, conventions, unnecessary
-complexity, and existing data-protection contract correctness only when the
-target changes that contract.
+correctness, regressions, type safety, coverage, and conventions. After those
+checks, make one compact replacement-first complexity pass over executable logic
+in scope: ask whether deletion, existing repository reuse, a standard-library or
+native capability, YAGNI removal, or a smaller equivalent applies. Report a
+complexity finding only with a concrete target and replacement, using one of
+`delete`, `stdlib`, `native`, `yagni`, or `shrink`. This is part of the selected
+review, not a separate mode or a `ponytail-review` companion. Check existing
+data-protection contract correctness only when the target changes that contract.
 
 ## Boundaries and safety
 Read-only local inspection. Do not turn the review into a broad security scan,

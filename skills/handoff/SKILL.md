@@ -77,7 +77,9 @@ Keep these headings stable and complete:
 3. `## Completed Packages` - package IDs, owners, behavior delivered, and handoff status.
 4. `## Change Inventory` - ordered exact target and purpose of each added, changed, or deleted file.
 5. `## Relevant Contracts And Callers` - only target-bound instructions, callers, tests, types,
-   configuration, and other evidence needed to judge the change.
+   configuration, and other evidence needed to judge the change, including the replacement-first
+   complexity lens, concrete target/replacement rule, canonical tags, and security-out-of-scope
+   boundary when required.
 6. `## Current Diff` - the complete current diff, including additions and deletions; for a no-Git
    target, the exact unified diff built from the captured baseline. Unchanged declared targets are
    omitted after validation; never substitute full snapshots or a summary.
@@ -85,7 +87,9 @@ Keep these headings stable and complete:
 8. `## Browser Evidence` - exact scenario and result, or `NOT APPLICABLE` with a reason.
 9. `## Known Gaps And Risks` - residual risks plus `Missing fact: NONE`, or one precise missing fact
    with one exact allowed search/check.
-10. `## Review Contract` - read-only boundary, verdicts, findings fields, and return owner.
+10. `## Review Contract` - read-only boundary, verdicts, findings fields, one compact
+    replacement-first complexity pass after correctness/contract checks, canonical tags, no separate
+    mode or companion, and return owner.
 11. `## Update Log` - section-level remediation or late-evidence updates.
 
 Reviewers may search only for the one missing fact named in `## Known Gaps And Risks`. Keep stable

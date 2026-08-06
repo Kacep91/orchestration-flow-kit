@@ -9,6 +9,17 @@ Create `.tasks/<slug>/plan.md` before changing code, tests, or configuration, an
 investigating a bug. Skip the plan only for a simple read-only lookup. Planning is read-only;
 do not edit the target until the plan is ready and any required approval gate is satisfied.
 
+## Approval gate
+
+The final plan starts with `Approval: PENDING`. After preparing it, the main thread sends a
+concise user-facing approval summary naming the inspected evidence, approved scope, and next
+investigation path, then stops. Only an explicit user response containing `Approval: APPROVED`,
+recorded in the plan after that summary, permits packet rendering, worker dispatch, state-changing
+tests, and implementation edits. A pre-mortem `PASS` permits final-plan preparation only. A
+material re-plan resets approval and requires a fresh summary and explicit approval; ordinary
+validation-only updates do not reset approval. The packet renderer is a pure schema renderer and
+does not authorize work or inspect plan approval, so the main thread must enforce this gate.
+
 ## Choose the smallest complete plan
 
 Use a compact single-package plan when one owner can deliver and validate the behavior without

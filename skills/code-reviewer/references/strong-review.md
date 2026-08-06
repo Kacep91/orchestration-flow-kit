@@ -10,6 +10,16 @@ Set the session-used flag before launching either lane. The native lane returns 
 its subagent result. Kimi must return exactly one final line in the form
 `Verdict: APPROVED|NEEDS_CHANGES|BLOCKED`. Launch it once with this deterministic direct invocation:
 
+Both lanes read the same self-contained packet and, after correctness and contract checks, each
+makes one compact replacement-first complexity pass over executable logic in scope. The pass asks
+whether deletion, existing repository reuse, a standard-library or native capability, YAGNI removal,
+or a smaller equivalent applies. A complexity finding must name a concrete target and replacement
+(or `nothing` for deletion) and use one canonical tag: `delete`, `stdlib`, `native`, `yagni`, or
+`shrink`. The packet keeps its existing section topology; relevant context and the Review Contract
+carry this lens so the secondary lane is self-contained. This is not a new mode, packet heading,
+parser field, or `ponytail-review` companion. Both lanes remain read-only, exact-target,
+findings-first, and outside broad security analysis.
+
 ```bash
 tmp_report=""
 if pi_bin="$(command -v pi)" &&

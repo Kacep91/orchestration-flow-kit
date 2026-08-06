@@ -93,6 +93,17 @@ Reviewer работает read-only и начинает с findings. Он пр
 type-safety, покрытие проверками и лишнюю сложность. Стилевые предпочтения,
 чужие pre-existing defects и общий security audit в review не входят.
 
+После проверки корректности и контрактов reviewer выполняет одну компактную
+replacement-first проверку сложности исполняемой логики в scope. Он проверяет,
+достаточны ли удаление, переиспользование существующего repository helper или
+pattern, возможность стандартной библиотеки или native capability, удаление
+YAGNI или меньший эквивалент. Finding по сложности должен назвать конкретные
+target и replacement (для удаления — `nothing`) и использовать один канонический
+tag: `delete`, `stdlib`, `native`, `yagni` или `shrink`. Эта проверка входит в
+выбранный review, не является отдельным режимом и не дублирует companion
+`ponytail-review`. Packet сохраняет существующую topology разделов; review
+остаётся read-only, exact-target, findings-first и вне broad security analysis.
+
 Каждый активный finding имеет стабильный ID и содержит:
 
 ```md

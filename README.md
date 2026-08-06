@@ -58,8 +58,13 @@ flowchart LR
     PM --> V{"Verdict"}
     V -->|"BLOCK"| STOP["Stop and resolve the blocker"]
     V -->|"REVISE"| P
-    V -->|"PASS"| K["Worker packet(s) + evidence"]
-    Q -->|"No"| K
+    V -->|"PASS"| FINAL["Prepare final plan"]
+    Q -->|"No"| FINAL
+    FINAL --> PENDING["Record Approval: PENDING"]
+    PENDING --> SUMMARY["Approval summary\nInspected evidence + approved scope + next path"]
+    SUMMARY --> APPROVAL{"Explicit Approval: APPROVED?"}
+    APPROVAL -->|"No / pending"| STOP
+    APPROVAL -->|"Yes"| K["Worker packet(s) + evidence"]
 
     K --> SCOPE{"Disjoint package scopes?"}
     SCOPE -->|"Yes"| PAR["Parallel Luna package owners"]
@@ -72,7 +77,7 @@ flowchart LR
     D --> F{"Same task-owned fingerprint?"}
     F -->|"Attempts 1–4"| X
     F -->|"Attempt 5"| RP["Sol: material re-plan"]
-    RP -->|"New plan"| K
+    RP -->|"New plan"| FINAL
     RP -->|"No new plan"| STOP
     F -->|"Different or external"| L["Ledger reset / non-counting"]
     L --> X
@@ -96,10 +101,10 @@ flowchart LR
     classDef review fill:#3d2b19,stroke:#f0b35b,color:#ffffff;
     classDef artifact fill:#29213f,stroke:#b9a0ff,color:#ffffff;
     classDef stop fill:#4a2025,stroke:#ed8b8b,color:#ffffff;
-    class C,Q,V,E,F,M,N,B,SCOPE control;
+    class C,Q,V,E,F,M,N,B,SCOPE,APPROVAL control;
     class PAR,OWN,X,T,I,BT worker;
     class PM,RP,CR review;
-    class K,H,L artifact;
+    class FINAL,PENDING,SUMMARY,K,H,L artifact;
     class STOP stop;
 ```
 
@@ -109,8 +114,9 @@ flowchart LR
 
 | Stage | What happens | Guardrail or artifact |
 | --- | --- | --- |
-| Plan | A change, a test or config change, or a bug investigation starts from a plan with all decisions made. | `.tasks/<slug>/plan.md` |
-| Packet | One behavior package is rendered with its allowlist, contracts, evidence, steps, and validation. | `render_worker_packet.py` |
+| Plan | A change, a test or config change, or a bug investigation starts from a plan with all decisions made. A pre-mortem `PASS` permits final-plan preparation only. | `.tasks/<slug>/plan.md` |
+| Approve | After the final plan, the main thread records `Approval: PENDING`, then sends a concise user-facing summary of inspected evidence, approved scope, and the next investigation path. Only explicit user `Approval: APPROVED` permits packet rendering, worker dispatch, state-changing tests, and implementation edits. A material re-plan repeats the summary and approval; ordinary validation-only updates do not reset approval. | Approval state and evidence |
+| Packet | One behavior package is rendered with its allowlist, contracts, evidence, steps, and validation after approval. | `render_worker_packet.py` |
 | Implement | One Luna owner carries a cohesive behavior package through bounded discovery, implementation, focused checks, and its fix loop. Independent packages may run in parallel when their write scopes and contracts are disjoint. | Package allowlist; concurrent packages do not edit the same target file; handoff ≤ 1,500 characters |
 | Validate | Focused checks run after the change. A failure with an unknown cause enters the debugging loop. | Failure fingerprint, hypothesis, count, and reset reason |
 | Integrate | The main flow verifies the change and runs browser checks when the surface is UI. | Main-thread sequencing and integration |

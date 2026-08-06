@@ -52,6 +52,15 @@ and fresh evidence path.
 Do not run broad security scans or create a separate security dimension. When the target touches
 authentication or data-protection contracts, review the correctness of the changed behavior only.
 
+## Replacement-first complexity check
+
+After correctness and contract checks, make one compact replacement-first complexity pass over
+executable logic in scope. Ask whether deletion, existing repository reuse, a standard-library or
+native capability, YAGNI removal, or a smaller equivalent applies. Report a complexity finding only
+when it names a concrete target and replacement (or `nothing` for deletion), using one canonical
+tag: `delete`, `stdlib`, `native`, `yagni`, or `shrink`. This check is part of the selected review,
+not a separate mode or a `ponytail-review` companion.
+
 ## Findings
 
 Return a human report with findings first. Every active finding uses a stable local ID and includes:

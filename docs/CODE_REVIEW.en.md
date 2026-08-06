@@ -95,6 +95,16 @@ correctness and contract risks, regressions, type safety, validation coverage,
 and unnecessary complexity. It does not report style preferences, unrelated
 pre-existing defects, or a general security audit.
 
+After correctness and contract checks, the reviewer makes one compact
+replacement-first complexity pass over executable logic in scope. It asks
+whether deletion, existing repository reuse, a standard-library or native
+capability, YAGNI removal, or a smaller equivalent applies. A complexity finding
+must name a concrete target and replacement (or `nothing` for deletion) and use
+one canonical tag: `delete`, `stdlib`, `native`, `yagni`, or `shrink`. This pass
+is part of the selected review, not a separate mode or a `ponytail-review`
+companion. The packet keeps its existing section topology; the review remains
+read-only, exact-target, findings-first, and outside broad security analysis.
+
 Each active finding has a stable ID and includes:
 
 ```md

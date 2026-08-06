@@ -28,12 +28,19 @@
   exactly one packet-first technical pre-mortem to `premortem-reviewer` on Sol
   Medium before writing the final plan. The packet must contain the draft,
   scope, assumptions, ownership, risks, and proposed validation.
-- A pre-mortem `PASS` permits writing the final plan; implementation starts only
-  after that plan exists. `REVISE` requires correcting the plan before
-  implementation and does not trigger another pre-mortem in the
-  same session. `BLOCK` stops the task until the blocker is resolved or the
-  user explicitly changes the request. Use one pre-mortem dispatch per session
+- A pre-mortem `PASS` permits final-plan preparation only; it never authorizes
+  implementation or packet dispatch. `REVISE` requires correcting the plan
+  before implementation and does not trigger another pre-mortem in the same
+  session. `BLOCK` stops the task until the blocker is resolved or the user
+  explicitly changes the request. Use one pre-mortem dispatch per session
   unless the user explicitly asks for another.
+- After a final plan, the main thread writes `Approval: PENDING`, sends a
+  concise user-facing approval summary naming inspected evidence, approved
+  scope, and the next investigation path, and stops. Only an explicit user
+  response with `Approval: APPROVED`, recorded in the plan after that summary,
+  permits packet rendering, worker dispatch, state-changing tests, and
+  implementation edits. A material re-plan repeats the summary and approval;
+  ordinary validation-only updates do not reset approval.
 
 # Roles
 
@@ -70,7 +77,8 @@
 - Every implementation worker reads applicable guidance and surrounding code,
   edits only its allowlist, runs focused validation, inspects its diff, and fixes
   failures caused by its own work.
-- Render and dispatch one worker package with the [worker-packet CLI](skills/writing-plans/scripts/render_worker_packet.py),
+- After verifying `Approval: APPROVED`, render and dispatch one worker package
+  with the [worker-packet CLI](skills/writing-plans/scripts/render_worker_packet.py),
   not the full plan or unrelated wave/ledger data. A same-owner retry sends only
   its rendered retry delta; the initial package and contracts remain authoritative
   and are not resent or replaced.

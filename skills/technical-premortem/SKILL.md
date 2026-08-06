@@ -14,6 +14,9 @@ description: Packet-first review of a short design draft before the final implem
 - Review the packet and its named context first. Do not perform broad repository rediscovery. If
   one material fact is missing, name one exact proof operation; do not roam for extra context.
 - Do not edit code, the plan, or any file. Return findings to the orchestrator.
+- A `PASS` permits final-plan preparation only. It does not authorize packet rendering, worker
+  dispatch, state-changing tests, or implementation edits; those require explicit user
+  `Approval: APPROVED` after the final-plan approval summary.
 
 ## Review
 
@@ -27,7 +30,7 @@ Order findings by harm. For each, give the symptom, causal mechanism with `path:
 operation that would prove it false, and the smallest plan mitigation. Then state blast radius,
 rollback implications, and one verdict:
 
-- **PASS**: implementable as written.
+- **PASS**: suitable for final-plan preparation; it is not implementation approval.
 - **REVISE**: implementable only after the named plan edits.
 - **BLOCK**: do not implement until the blocking risk, forbidden mechanism, or scope problem is
   resolved.

@@ -29,9 +29,12 @@ feasibility and risk.
 
 ## Handoff
 Return concise sections for Findings, Evidence, Risks/Unknowns, and Required
-plan changes. `PASS` permits implementation, `REVISE` requires a corrected plan
-without another pre-mortem in this session, and `BLOCK` stops implementation.
-End with exactly one line: `Verdict: PASS|REVISE|BLOCK`.
+plan changes. `PASS` permits final-plan preparation only; it does not authorize
+packet rendering, worker dispatch, state-changing tests, or implementation.
+After the final-plan approval summary, explicit user `Approval: APPROVED` is
+required before those actions. `REVISE` requires a corrected plan without
+another pre-mortem in this session, and `BLOCK` stops implementation. End with
+exactly one line: `Verdict: PASS|REVISE|BLOCK`.
 
 ## Acceptance criteria
 The verdict is singular, evidence-backed, and actionable; critical omissions

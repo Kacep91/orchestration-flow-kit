@@ -21,8 +21,13 @@ flowchart LR
     PM --> V{"Verdict"}
     V -->|"BLOCK"| STOP["Stop: new input required"]
     V -->|"REVISE"| P
-    V -->|"PASS"| K["Worker packet(s) + evidence"]
-    Q -->|"No"| K
+    V -->|"PASS"| FINAL["Prepare final plan"]
+    Q -->|"No"| FINAL
+    FINAL --> PENDING["Record Approval: PENDING"]
+    PENDING --> SUMMARY["Approval summary\nInspected evidence + approved scope + next path"]
+    SUMMARY --> APPROVAL{"Explicit Approval: APPROVED?"}
+    APPROVAL -->|"No / pending"| STOP
+    APPROVAL -->|"Yes"| K["Worker packet(s) + evidence"]
 
     K --> SCOPE{"Disjoint package scopes?"}
     SCOPE -->|"Yes"| PAR["Parallel Luna package owners"]
@@ -35,7 +40,7 @@ flowchart LR
     D --> F{"Same task-owned fingerprint?"}
     F -->|"Attempts 1–4"| X
     F -->|"Attempt 5"| RP["Sol: material re-plan"]
-    RP -->|"New plan"| K
+    RP -->|"New plan"| FINAL
     RP -->|"No plan"| STOP
     F -->|"Different or external"| L["Ledger: reset / non-counting"]
     L --> X
@@ -57,10 +62,10 @@ flowchart LR
     classDef review fill:#3d2b19,stroke:#f0b35b,color:#ffffff;
     classDef artifact fill:#29213f,stroke:#b9a0ff,color:#ffffff;
     classDef stop fill:#4a2025,stroke:#ed8b8b,color:#ffffff;
-    class C,Q,V,E,F,M,SCOPE control;
+    class C,Q,V,E,F,M,SCOPE,APPROVAL control;
     class PAR,OWN,X,T,I,B worker;
     class PM,RP,CR review;
-    class K,H,L artifact;
+    class FINAL,PENDING,SUMMARY,K,H,L artifact;
     class STOP stop;
 ```
 
@@ -115,11 +120,13 @@ The full chat history is not passed to every participant. Context moves through
 short artifacts with explicit boundaries:
 
 1. **Plan.** `.tasks/<slug>/plan.md` contains assumptions, success criteria,
-   scope and non-scope, packages, checks, and execution and validation ledgers.
+   scope and non-scope, packages, checks, approval state/evidence, and execution
+   and validation ledgers. A final plan starts at `Approval: PENDING`.
 2. **Worker packet.** `render_worker_packet.py` takes one package from the plan
    and gives the worker only its objective, allowlist, contracts, evidence,
-   steps, and validation commands. The full plan and neighboring waves stay out
-   of the packet.
+   steps, and validation commands after the main thread has verified
+   `Approval: APPROVED`. The full plan and neighboring waves stay out of the
+   packet.
 3. **Handoff.** The worker returns no more than 1,500 characters: changed files,
    behavior, the exact validation command, assumptions, residual risk, and
    failure state.
@@ -184,27 +191,34 @@ measured telemetry, not a promise.
 | `pi-worker` | Isolated Pi execution with explicit model, thinking, and tools. |
 
 `docs-updater` and most worker roles do not receive a separate skill; their
-behavior comes from the role TOML instructions and this contract.
-Machine-specific `browser-debug-work` and `remote-smb-checks` are not included:
-they depend on local tunnels and repository settings.
+behavior comes from the role TOML instructions and this contract. Host-specific
+integrations are intentionally omitted from this portable kit; connect any
+required local tooling in the host runtime.
 
 ## 7. Minimal lifecycle
 
 1. A read-only lookup ends without a plan. A change, test/config change, or bug
    investigation starts at `.tasks/<slug>/plan.md`.
 2. A large or risky task gets one pre-mortem before the final plan. `BLOCK`
-   stops the work, `REVISE` sends the plan back for changes, and `PASS` opens
-   execution.
-3. One Luna owns a coherent package from bounded discovery through implementation,
+   stops the work, `REVISE` sends the plan back for changes, and `PASS` permits
+   final-plan preparation only.
+3. After the final plan, the main thread records `Approval: PENDING`, then sends
+   a concise user-facing approval summary naming inspected evidence, approved
+   scope, and the next investigation path, and stops. Only explicit user
+   `Approval: APPROVED` permits packet rendering, worker dispatch, state-changing
+   tests, and implementation edits.
+4. One Luna owns a coherent package from bounded discovery through implementation,
    focused checks, and its fix loop. Independent packages may run in parallel
    when their write scopes and contracts are disjoint; concurrent packages do
    not edit the same target file, and Sol resolves integration.
-4. Repository-supported focused checks run after the change. If the cause of a
+5. Repository-supported focused checks run after the change. If the cause of a
    failure is unproven, systematic debugging and the failure ledger take over.
-5. After integration and browser validation, choose one review mode: Mechanical,
+6. After integration and browser validation, choose one review mode: Mechanical,
    Simple, Ordinary, or Strong.
-6. An unresolved `BLOCKER`/`HIGH` or an explicit request allows a follow-up:
-   update the same packet, then run targeted validation.
+7. An unresolved `BLOCKER`/`HIGH` or an explicit request allows a follow-up:
+   update the same packet, then run targeted validation. A material re-plan
+   resets approval and requires a fresh summary and explicit approval; ordinary
+   validation-only updates do not.
 
 ## 8. Portable kit contents
 
