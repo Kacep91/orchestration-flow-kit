@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -460,6 +462,126 @@ class ReviewLaneValidationTests(unittest.TestCase):
         }
         with self.assertRaises(validator.ReviewValidationError):
             validator.validate_group(group, task_id=TASK_ID)
+
+    def test_report_schema_matches_validator_contract(self) -> None:
+        schema_path = next(
+            path
+            for directory in ("references", "chains")
+            if (path := SCRIPT_DIR.parent / directory / "review-lane-result.v1.schema.json").is_file()
+        )
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(schema["$id"], validator.SCHEMA)
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(set(schema["required"]), validator.REPORT_KEYS)
+        self.assertEqual(schema["properties"]["schema"]["const"], validator.SCHEMA)
+        self.assertEqual(tuple(schema["properties"]["kind"]["enum"]), validator.KINDS)
+        self.assertEqual(tuple(schema["properties"]["mode"]["enum"]), validator.MODES)
+        self.assertEqual(tuple(schema["properties"]["lane"]["enum"]), validator.LANES)
+        self.assertEqual(tuple(schema["$defs"]["severity"]["enum"]), validator.SEVERITIES)
+        self.assertEqual(
+            set(schema["$defs"]["pre_mortem_finding"]["required"]),
+            validator.PRE_MORTEM_FINDING_KEYS,
+        )
+        self.assertEqual(
+            set(schema["$defs"]["code_review_finding"]["required"]),
+            validator.CODE_REVIEW_FINDING_KEYS,
+        )
+        self.assertEqual(
+            set(schema["properties"]["verdict"]["enum"]),
+            set(validator.PRE_MORTEM_VERDICTS + validator.CODE_REVIEW_VERDICTS),
+        )
+
+        verdict_by_kind = {
+            clause["if"]["properties"]["kind"]["const"]: clause["then"]["properties"]["verdict"]["enum"]
+            for clause in schema["allOf"]
+            if clause.get("if", {}).get("properties", {}).get("kind", {}).get("const")
+        }
+        self.assertEqual(tuple(verdict_by_kind["pre_mortem"]), validator.PRE_MORTEM_VERDICTS)
+        self.assertEqual(tuple(verdict_by_kind["code_review"]), validator.CODE_REVIEW_VERDICTS)
+
+    def test_gate_exit_semantics_and_compatibility_paths(self) -> None:
+        accepted = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "simple",
+            "route": "native",
+            "lanes": {"sol": {"report": _report(kind="code_review", mode="simple")}},
+        }
+        needs_changes = {
+            **accepted,
+            "lanes": {
+                "sol": {
+                    "report": _report(
+                        kind="code_review",
+                        mode="simple",
+                        findings=[_code_finding()],
+                        verdict="NEEDS_CHANGES",
+                    )
+                }
+            },
+        }
+        incomplete = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "ordinary",
+            "route": "opencode",
+            "lanes": {
+                "sol": {"report": _report(kind="code_review", mode="ordinary")},
+            },
+        }
+
+        def run_cli(*args: str) -> tuple[int, dict[str, object] | None, str]:
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                exit_code = validator.main(list(args))
+            output = stdout.getvalue().strip()
+            return exit_code, json.loads(output) if output else None, stderr.getvalue()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = {}
+            for name, group in (
+                ("accepted", accepted),
+                ("needs-changes", needs_changes),
+                ("incomplete", incomplete),
+            ):
+                path = root / f"{name}.json"
+                path.write_text(json.dumps(group), encoding="utf-8")
+                paths[name] = path
+
+            for name, expected_code, group in (
+                ("accepted", 0, accepted),
+                ("needs-changes", validator.EXIT_GATE_REJECTION, needs_changes),
+                ("incomplete", validator.EXIT_GATE_REJECTION, incomplete),
+            ):
+                with self.subTest(name=name):
+                    exit_code, output, error = run_cli("group", str(paths[name]), "--gate")
+                    self.assertEqual(exit_code, expected_code)
+                    self.assertEqual(output, validator.validate_group(group))
+                    self.assertEqual(error, "")
+
+            exit_code, output, error = run_cli("group", str(paths["needs-changes"]))
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(output, validator.validate_group(needs_changes))
+            self.assertEqual(error, "")
+
+            exit_code, output, error = run_cli(
+                "--input", str(paths["accepted"]), "--mode", "group", "--gate"
+            )
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(output, validator.validate_report_group(accepted))
+            self.assertEqual(error, "")
+
+            invalid = root / "invalid.json"
+            invalid.write_text("{}", encoding="utf-8")
+            exit_code, output, error = run_cli("group", str(invalid), "--gate")
+            self.assertEqual(exit_code, validator.EXIT_VALIDATION_ERROR)
+            self.assertIsNone(output)
+            self.assertIn("review-validator:", error)
 
     def test_cli_report_and_group_commands(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

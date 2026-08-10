@@ -48,6 +48,7 @@ def _assistant_message(
     *,
     stop_reason: str = "stop",
     model: str = "resolved-model",
+    provider: str = "provider",
     response_model: str | None = None,
     response_id: str | None = None,
     optional_usage: bool = False,
@@ -56,7 +57,7 @@ def _assistant_message(
         "role": "assistant",
         "content": [{"type": "text", "text": text}],
         "api": "pi-messages",
-        "provider": "provider",
+        "provider": provider,
         "model": model,
         "usage": _usage(optional=optional_usage),
         "stopReason": stop_reason,
@@ -318,6 +319,99 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
         self.assertNotIn("responseId", metadata["response"])
         self.assertNotIn("cacheWrite1h", metadata["usage"])
         self.assertNotIn("reasoning", metadata["usage"])
+
+    def test_offline_transport_to_gate_accepts_complete_group(self) -> None:
+        task_id = "offline-gate"
+
+        def report(lane: str) -> dict[str, object]:
+            return {
+                "schema": "ofk.review-lane-result.v1",
+                "kind": "code_review",
+                "task_id": task_id,
+                "revision": 1,
+                "round": 1,
+                "mode": "ordinary",
+                "lane": lane,
+                "findings": [],
+                "verdict": "APPROVED",
+            }
+
+        sol_output = self.root / "sol-report.json"
+        sol_result = self.invoke(
+            output=sol_output,
+            model="gpt-5.6-sol",
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {
+                        "type": "message_end",
+                        "message": _assistant_message(
+                            json.dumps(report("sol")),
+                            model="gpt-5.6-sol",
+                            provider="gpt-5.6-sol",
+                        ),
+                    }
+                )
+            },
+        )
+        self.assertEqual(sol_result.returncode, run_pi_worker.EXIT_SUCCESS, sol_result.stderr)
+        self.assertTrue(self.read_metadata(sol_output)["output_published"])
+
+        deepseek_output = self.root / "deepseek-report.json"
+        deepseek_model = "opencode-go/deepseek-v4-pro"
+        deepseek_result = self.invoke(
+            output=deepseek_output,
+            model=deepseek_model,
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {
+                        "type": "message_end",
+                        "message": _assistant_message(
+                            json.dumps(report("deepseek")),
+                            model="deepseek-v4-pro",
+                            provider="opencode-go",
+                        ),
+                    }
+                )
+            },
+        )
+        self.assertEqual(
+            deepseek_result.returncode,
+            run_pi_worker.EXIT_SUCCESS,
+            deepseek_result.stderr,
+        )
+        self.assertTrue(self.read_metadata(deepseek_output)["output_published"])
+
+        validator_script = SCRIPT.parents[2] / "code-reviewer" / "scripts" / "validate_review_lane_result.py"
+        gate = subprocess.run(
+            [
+                sys.executable,
+                str(validator_script),
+                "group",
+                "--gate",
+                "--task-id",
+                task_id,
+                "--revision",
+                "1",
+                "--round",
+                "1",
+                "--mode",
+                "ordinary",
+                "--route",
+                "opencode",
+                "--report",
+                f"sol={sol_output}",
+                "--report",
+                f"deepseek={deepseek_output}",
+                "--metadata",
+                f"deepseek={deepseek_output}.meta.json",
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(gate.returncode, 0, gate.stderr)
+        self.assertEqual(json.loads(gate.stdout)["verdict"], "APPROVED")
+        self.assertEqual(gate.stderr, "")
 
     def test_exponent_overflow_usage_does_not_replace_existing_output(self) -> None:
         self.output.write_text("accepted before overflow\n", encoding="utf-8")

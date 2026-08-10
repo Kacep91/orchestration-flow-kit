@@ -18,11 +18,17 @@ ACCEPTANCE_SCHEMA = "ofk.review-acceptance.v1"
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 STOP_REASONS = frozenset(("pending", "stop", "length", "toolUse", "error", "aborted", "deferred"))
 MAX_STOP_REASON_LENGTH = 32
+KINDS = ("pre_mortem", "code_review")
 SEVERITIES = ("BLOCKER", "HIGH", "MEDIUM", "LOW")
 SEVERITY_RANK = {severity: index for index, severity in enumerate(SEVERITIES)}
 LANES = ("sol", "deepseek", "glm")
 MODES = ("premortem", "simple", "ordinary", "strong")
 ROUTES = ("native", "opencode", "direct", "none")
+PRE_MORTEM_VERDICTS = ("PASS", "REVISE", "BLOCK")
+CODE_REVIEW_VERDICTS = ("APPROVED", "NEEDS_CHANGES", "BLOCKED")
+GATE_ACCEPTED_VERDICTS = frozenset((PRE_MORTEM_VERDICTS[0], CODE_REVIEW_VERDICTS[0]))
+EXIT_VALIDATION_ERROR = 1
+EXIT_GATE_REJECTION = 2
 ROUTE_ALIASES = {
     "opencode-go": "opencode",
     "opencode_go": "opencode",
@@ -328,7 +334,7 @@ def validate_report(
     if result["schema"] != SCHEMA:
         raise ReviewValidationError(f"report.schema must be {SCHEMA}")
     result_kind = _string(result["kind"], "report.kind")
-    if result_kind not in {"pre_mortem", "code_review"}:
+    if result_kind not in KINDS:
         raise ReviewValidationError("report.kind must be pre_mortem or code_review")
     result_task_id = _identifier(result["task_id"], "report.task_id")
     result_revision = _positive_integer(result["revision"], "report.revision")
@@ -369,11 +375,7 @@ def validate_report(
 
     findings = _validate_findings(result["findings"], result_kind)
     verdict = _string(result["verdict"], "report.verdict")
-    allowed_verdicts = {"PASS", "REVISE", "BLOCK"} if result_kind == "pre_mortem" else {
-        "APPROVED",
-        "NEEDS_CHANGES",
-        "BLOCKED",
-    }
+    allowed_verdicts = PRE_MORTEM_VERDICTS if result_kind == "pre_mortem" else CODE_REVIEW_VERDICTS
     if verdict not in allowed_verdicts:
         raise ReviewValidationError(
             f"report.verdict must be one of {', '.join(sorted(allowed_verdicts))}"
@@ -697,6 +699,7 @@ def _build_parser() -> argparse.ArgumentParser:
     group.add_argument("--route")
     group.add_argument("--report", action="append", default=[])
     group.add_argument("--metadata", action="append", default=[])
+    group.add_argument("--gate", action="store_true", help="return exit two for a rejected decision")
     return parser
 
 
@@ -769,8 +772,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = _report_command(args) if args.command == "report" else _group_command(args)
     except (ReviewValidationError, OSError, TypeError, ValueError) as exc:
         print(f"review-validator: {exc}", file=sys.stderr)
-        return 1
+        return EXIT_VALIDATION_ERROR
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    if args.command == "group" and args.gate and result["verdict"] not in GATE_ACCEPTED_VERDICTS:
+        return EXIT_GATE_REJECTION
     return 0
 
 
