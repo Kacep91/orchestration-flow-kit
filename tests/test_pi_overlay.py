@@ -104,12 +104,17 @@ class PiOverlayTests(unittest.TestCase):
 
     def test_standard_explorer_is_the_default_discovery_role(self) -> None:
         policy = (ROOT / ".pi" / "AGENTS.md").read_text(encoding="utf-8")
+        normalized_policy = " ".join(policy.split())
         explorer = (ROOT / ".pi" / "agents" / "explorer.md").read_text(
             encoding="utf-8"
         )
 
         self.assertIn('agent: "explorer"', policy)
         self.assertIn("Never select `deepseek-explorer` automatically", policy)
+        self.assertIn("Every nontrivial repository-dependent task", policy)
+        self.assertIn("Sol autonomously chooses", policy)
+        self.assertIn("Trust cited routine facts", policy)
+        self.assertIn("do not repeat delegated searches", normalized_policy)
         self.assertIn("name: explorer", explorer)
         self.assertIn("model: openai-codex/gpt-5.6-luna", explorer)
         self.assertIn("default Pi role", explorer)

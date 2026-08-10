@@ -23,12 +23,15 @@ authoritative source. Неоднозначность и synthesis использ
 flow.
 
 Стандартный Luna `explorer` используется по умолчанию для широкого repository
-search, mapping call paths и ownership, а также сбора evidence. Каждый
-независимый question получает одного bounded explorer; параллельны только
-независимые questions. Packet содержит exact paths, 1-based lines, короткие raw
-excerpts, facts, inferences и unknowns. Sol синтезирует packet и перечитывает
-critical sources. `deepseek-explorer` не подставляется автоматически и доступен
-только как explicit opt-in.
+search, mapping call paths и ownership, а также сбора evidence. Каждая
+нетривиальная repo-dependent задача получает explorer prepass, если exact
+evidence ещё не передана. Sol без нового approval сам выбирает bounded questions,
+parallel lanes и targeted follow-up waves. Packet содержит exact paths, 1-based
+lines, короткие raw excerpts, facts, inferences, unknowns и confidence. Sol
+доверяет cited routine facts и не повторяет delegated reads; он перечитывает
+только decision-critical, conflicting, uncertain, security-sensitive evidence и
+final integrated diff. `deepseek-explorer` не подставляется автоматически и
+доступен только как explicit opt-in.
 
 Tracked overlay `.pi/` предоставляет native roles и saved chains. Общие Python
 tools и schemas остаются canonical в `skills/`; overlay не добавляет installer,
@@ -42,10 +45,10 @@ flowchart TD
     KIND -->|Lookup| ATOMIC{"Один exact source?"}
     ATOMIC -->|Да| ANSWER["Ответ без plan"]
     ATOMIC -->|Нет| LOOKUP_EXPLORER["explorer\npaths, lines, excerpts"]
-    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nпроверка critical source"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nтолько critical spot-check"]
     SYNTH --> ANSWER
-    KIND -->|Изменение или bug| DISCOVERY{"Нужен broad discovery?"}
-    DISCOVERY -->|Да| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
+    KIND -->|Изменение или bug| DISCOVERY{"Нетривиальная repo-задача?"}
+    DISCOVERY -->|Да: default prepass| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
     CHANGE_EXPLORER --> PLAN[".tasks/<slug>/plan.md\nдопущения, scope, checks"]
     DISCOVERY -->|Нет| PLAN
     PLAN --> RISK{"Выбран strict pre-mortem?"}

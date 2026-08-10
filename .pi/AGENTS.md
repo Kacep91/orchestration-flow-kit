@@ -24,9 +24,17 @@ repository is the active project.
 - For every broader repository search, call-path or ownership map, or evidence
   collection task, dispatch the native `explorer` role by default. Give one
   bounded question to each explorer and parallelize only independent questions.
+  Every nontrivial repository-dependent task gets at least one explorer prepass
+  unless the required evidence is already supplied.
+- Sol autonomously chooses the number, boundaries, order, and follow-up waves of
+  evidence subagents; no separate user confirmation is needed for dispatch.
+  Delegate repository reading, not interpretation of user intent or final
+  product decisions.
 - Explorer output contains exact paths, 1-based lines, short raw excerpts,
-  facts, inferences, and unknowns. Sol synthesizes it and rereads critical
-  sources; the evidence packet is not an unverified replacement for source.
+  facts, inferences, unknowns, and confidence. Trust cited routine facts and do
+  not repeat delegated searches. Sol rereads only decision-critical,
+  conflicting, uncertain, security/data-loss-sensitive evidence and the final
+  integrated diff.
 - Never select `deepseek-explorer` automatically or as fallback. It may run only
   when the user explicitly requests that role.
 
@@ -78,7 +86,8 @@ Use the root `skills/writing-plans/scripts/render_worker_packet.py`,
 
 - Discovery: call `subagent({ agent: "explorer", task: <bounded evidence
   question>, async: true })`. Do not substitute `deepseek-explorer` unless the
-  user explicitly named it.
+  user explicitly named it. Sol may launch additional independent explorers or
+  a targeted follow-up wave whenever the evidence packet exposes a concrete gap.
 - Fast: call `subagent({ agent: "luna-worker", task: <rendered packet>,
   async: true })`; no review chain follows successful checks.
 - Guarded: after accepted worker output and focused checks, run

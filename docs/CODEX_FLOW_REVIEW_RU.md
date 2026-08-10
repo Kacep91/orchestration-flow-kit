@@ -32,7 +32,9 @@ clone удалены.
 - allowed claimed/actual mismatch даёт warning, но не подменяет actual files;
 - каждый acceptance criterion связан с check ID или deterministic evidence;
 - широкий repository search и сбор evidence по умолчанию выполняет стандартный
-  Luna `explorer`; `deepseek-explorer` используется только по явному запросу;
+  Luna `explorer`; каждая нетривиальная repo-dependent задача получает prepass,
+  число и волны субагентов выбирает Sol, routine cited facts не перечитываются,
+  а `deepseek-explorer` используется только по явному запросу;
 - package может включать связанные файлы, но parallel packages имеют disjoint
   scopes/contracts и одного writer на target в wave;
 - failure fingerprint, hypothesis, evidence и reset reason принадлежат Sol

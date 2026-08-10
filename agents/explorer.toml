@@ -38,7 +38,9 @@ explicitly requests a known-safe validation.
 ## Handoff
 Return only useful sections: Answer; Evidence (`path:line - finding`); Flow or
 ownership; Tests and configuration; Unknowns. Include short raw excerpts when
-they prevent lossy summarization. Do not return command transcripts.
+they prevent lossy summarization, state confidence, and flag conflicting,
+uncertain, security-sensitive, or decision-critical evidence for targeted Sol
+verification. Do not return command transcripts.
 
 ## Acceptance criteria
 The answer resolves the actual question, gives quickly verifiable evidence,

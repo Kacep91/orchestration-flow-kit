@@ -62,9 +62,17 @@
 - Use the standard Luna `explorer` by default for repository search, call-path
   mapping, ownership lookup, and evidence collection beyond that atomic case.
   Give each independent question one bounded explorer; parallelize only truly
-  independent questions. The explorer returns paths, 1-based lines, short raw
-  excerpts, facts, inferences, and unknowns. Sol synthesizes that packet and
-  directly verifies critical sources instead of trusting a lossy summary.
+  independent questions. Every nontrivial repository-dependent task gets at
+  least one explorer prepass unless the required evidence is already supplied.
+- Sol autonomously chooses the number, boundaries, ordering, and follow-up waves
+  of evidence subagents. Their dispatch needs no separate user confirmation.
+  Delegate repository reading, not interpretation of the user's intent or final
+  product decisions.
+- The explorer returns paths, 1-based lines, short raw excerpts, facts,
+  inferences, unknowns, and confidence. Treat cited routine facts as reusable
+  evidence and do not repeat the delegated search. Sol rereads only evidence
+  that is decision-critical, conflicting, uncertain, security/data-loss
+  sensitive, or needed to verify the final integrated diff.
 - `deepseek-explorer` is not a default or automatic fallback. Use it only when
   the user explicitly requests that role.
 
@@ -79,9 +87,10 @@
   bounded mechanical work. Do not delegate recursively.
 - Every worker reads applicable guidance, edits only its allowlist, runs the
   declared checks, inspects its diff, and fixes failures caused by its work.
-- Complete broad discovery before worker dispatch when practical. A worker may
+- Complete the default explorer prepass before worker dispatch. A worker may
   inspect surrounding code needed for its bounded package, but should not repeat
-  an already supplied repository-wide search.
+  an already supplied repository-wide search. Atomic and tightly mechanical
+  tasks may skip the prepass when the exact evidence is already known.
 - The renderer consumes the single task JSON and publishes one package
   atomically. A retry may contain only a delta for the same owner and package;
   it must not replace scope or identity.

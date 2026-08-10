@@ -18,5 +18,7 @@ only when the user explicitly requests that role.
 
 Return a compact evidence packet with findings, exact paths and 1-based line
 references, short raw excerpts when useful, constraints or call paths,
-unresolved questions, and a clear stop condition. Distinguish facts from
-inferences. Do not replace critical source evidence with an unsupported summary.
+unresolved questions, confidence, and a clear stop condition. Distinguish facts
+from inferences and flag evidence that is conflicting, uncertain,
+security-sensitive, or decision-critical so Sol can verify only that subset. Do
+not replace critical source evidence with an unsupported summary.

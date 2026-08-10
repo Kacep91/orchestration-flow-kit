@@ -35,10 +35,10 @@ flowchart TD
     KIND -->|Lookup| ATOMIC{"One exact source?"}
     ATOMIC -->|Yes| ANSWER["Answer without changes"]
     ATOMIC -->|No| LOOKUP_EXPLORER["explorer\nbounded evidence"]
-    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nverify critical sources"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\ncritical spot-check only"]
     SYNTH --> ANSWER
-    KIND -->|Change| DISCOVERY{"Broad discovery needed?"}
-    DISCOVERY -->|Yes| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
+    KIND -->|Change| DISCOVERY{"Nontrivial repo task?"}
+    DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
     CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
     DISCOVERY -->|No| PLAN
     PLAN --> PRECHECK{"Explicit strict\npre-mortem?"}
@@ -102,9 +102,12 @@ pass.
 ## Operational Guarantees
 
 - One exact source is read directly. Broader repository search and evidence
-  collection use the standard Luna `explorer` by default, one bounded question
-  per independent lane. Sol receives paths, lines, and raw excerpts, then
-  verifies critical sources. `deepseek-explorer` is explicit opt-in only.
+  collection use the standard Luna `explorer`; every nontrivial repo-dependent
+  task gets a prepass by default. Sol autonomously splits independent questions
+  and follow-up waves without another approval. It trusts cited routine facts,
+  avoids duplicate reading, and verifies only critical, conflicting, uncertain,
+  security-sensitive evidence and the final diff. `deepseek-explorer` is
+  explicit opt-in only.
 - One package may own several tightly coupled files. Parallel packages are
   allowed only for disjoint write scopes and contracts, with one writer per
   target per wave. Sol sequences, resolves conflicts, and verifies integration.

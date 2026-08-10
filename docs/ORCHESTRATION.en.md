@@ -23,11 +23,15 @@ one deterministic factual question. Ambiguous or synthesized evidence uses the
 normal explorer path.
 
 The standard Luna `explorer` is the default for broader repository search,
-call-path and ownership mapping, and evidence collection. Give each independent
-question one bounded explorer and parallelize only independent questions. Its
-packet carries exact paths, 1-based lines, short raw excerpts, facts, inferences,
-and unknowns. Sol synthesizes the packet and rereads critical sources. Do not
-automatically substitute `deepseek-explorer`; it is explicit opt-in only.
+call-path and ownership mapping, and evidence collection. Every nontrivial
+repository-dependent task gets an explorer prepass unless exact evidence is
+already supplied. Sol autonomously chooses bounded questions, parallel lanes,
+and targeted follow-up waves without another approval. The packet carries exact
+paths, 1-based lines, short raw excerpts, facts, inferences, unknowns, and
+confidence. Sol trusts cited routine facts and does not repeat delegated reads;
+it rereads only decision-critical, conflicting, uncertain, security-sensitive
+evidence and the final integrated diff. Do not automatically substitute
+`deepseek-explorer`; it is explicit opt-in only.
 
 The tracked `.pi/` overlay provides native roles and saved chains. Shared Python
 tools and schemas stay canonical under `skills/`; the overlay adds no installer,
@@ -41,10 +45,10 @@ flowchart TD
     KIND -->|Lookup| ATOMIC{"One exact source?"}
     ATOMIC -->|Yes| ANSWER["Answer without a plan"]
     ATOMIC -->|No| LOOKUP_EXPLORER["explorer\npaths, lines, excerpts"]
-    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\ncritical-source verification"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\ncritical spot-check only"]
     SYNTH --> ANSWER
-    KIND -->|Change or bug| DISCOVERY{"Broad discovery needed?"}
-    DISCOVERY -->|Yes| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
+    KIND -->|Change or bug| DISCOVERY{"Nontrivial repo task?"}
+    DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
     CHANGE_EXPLORER --> PLAN[".tasks/<slug>/plan.md\nassumptions, scope, checks"]
     DISCOVERY -->|No| PLAN
     PLAN --> RISK{"Strict pre-mortem selected?"}

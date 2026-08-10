@@ -33,10 +33,10 @@ flowchart TD
     KIND -->|Lookup| ATOMIC{"Один exact source?"}
     ATOMIC -->|Да| ANSWER["Ответ без изменений"]
     ATOMIC -->|Нет| LOOKUP_EXPLORER["explorer\nbounded evidence"]
-    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nпроверка critical sources"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nтолько critical spot-check"]
     SYNTH --> ANSWER
-    KIND -->|Изменение| DISCOVERY{"Нужен broad discovery?"}
-    DISCOVERY -->|Да| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
+    KIND -->|Изменение| DISCOVERY{"Нетривиальная repo-задача?"}
+    DISCOVERY -->|Да: default prepass| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
     CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
     DISCOVERY -->|Нет| PLAN
     PLAN --> PRECHECK{"Явный strict\npre-mortem?"}
@@ -99,9 +99,12 @@ warning или incomplete evidence и не превращаются в подд�
 ## Операционные гарантии
 
 - Один exact source читается напрямую. Более широкий repository search и сбор
-  evidence по умолчанию выполняет стандартный Luna `explorer`: один bounded
-  question на независимую lane. Sol получает paths, lines и raw excerpts, затем
-  проверяет critical sources. `deepseek-explorer` только explicit opt-in.
+  evidence выполняет стандартный Luna `explorer`; каждая нетривиальная
+  repo-dependent задача по умолчанию получает prepass. Sol без нового approval
+  сам делит независимые questions и follow-up waves, доверяет cited routine
+  facts, не повторяет чтение и проверяет только critical, conflicting, uncertain,
+  security-sensitive evidence и final diff. `deepseek-explorer` только explicit
+  opt-in.
 - Один package может владеть несколькими тесно связанными файлами. Параллельны
   только packages с непересекающимися write scope и contracts; у каждого target
   один writer на wave. Sol управляет порядком, конфликтами и интеграцией.
