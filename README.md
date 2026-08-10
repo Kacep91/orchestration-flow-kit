@@ -92,6 +92,27 @@ pre-mortem lanes, but only after explicit selection. Reviewer and schema gaps
 remain truthful warnings or incomplete evidence; they are never forged as a
 pass.
 
+## Operational Guarantees
+
+- One package may own several tightly coupled files. Parallel packages are
+  allowed only for disjoint write scopes and contracts, with one writer per
+  target per wave. Sol sequences, resolves conflicts, and verifies integration.
+- Every acceptance criterion points to a declared check ID or deterministic
+  evidence location. Worker checks provide early feedback; the main flow checks
+  the integrated state.
+- Sol owns failure streaks. A task-owned failure keeps a stable fingerprint,
+  hypothesis, evidence, and reset reason; environment and transport failures do
+  not increment it. The fifth matching failure requires a material re-plan
+  unless the owner overrides the limit.
+- After compaction, restart, or interruption, reconcile the plan, task/result
+  state, current diff, NUL-delimited inventory, and active package before the
+  next write. This check is not normal-path reconciliation infrastructure.
+- A review packet uses the current task revision against its captured baseline,
+  the complete in-scope diff, and evidence coalesced once per integration or
+  remediation wave. Reviewers do not perform semantic retries.
+- Strict external lanes use one preflight-selected pinned route, without model
+  probes or mid-flight provider switching. Missing evidence is `incomplete`.
+
 ## Commands
 
 ```bash
@@ -133,3 +154,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_manifest.py
 
 The kit deliberately contains no lease service, deployment recovery, installer,
 or bidirectional host synchronization.
+
+`manifest.json` is the names-only source of truth for the portable role and
+skill inventory. Role files describe host integrations; a host must expose or
+adapt their named models and capabilities. The bundled checks cover deterministic
+scripts and policy structure. Browser validation and a real Pi model invocation
+require the corresponding host environment and are not claimed by those checks.
+
+Detailed references: [orchestration](docs/ORCHESTRATION.en.md),
+[code review](docs/CODE_REVIEW.en.md), and the [Russian README](README.ru.md).

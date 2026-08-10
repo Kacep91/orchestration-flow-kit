@@ -44,6 +44,9 @@
 - Code, test, configuration changes, and bug investigations use a concise
   `.tasks/<slug>/plan.md` with assumptions, success criteria, scope, checks,
   and checkboxes. A user override may waive the ceremony.
+- Map every acceptance criterion to a declared check ID or a deterministic
+  evidence location in the plan, result, diff, or review packet. Do not add a
+  second evidence schema for that mapping.
 - The human plan produces one `.tasks/<slug>/task.json`; do not create a second
   approval copy. `flow_mode` defaults to `fast` and is one of `fast`, `guarded`,
   or `strict`.
@@ -61,6 +64,9 @@
 
 - Sol owns classification, approval decisions, sequencing, integration, and the
   final verification. A worker owns one bounded package and its focused checks.
+- A package may span several tightly coupled files. Parallel packages require
+  disjoint write scopes and contracts, and each target has one writer per wave;
+  Sol owns conflict resolution and integrated-state verification.
 - Use `luna-worker` for normal packages and `luna-fast-worker` only for tightly
   bounded mechanical work. Do not delegate recursively.
 - Every worker reads applicable guidance, edits only its allowlist, runs the
@@ -72,6 +78,13 @@
   contains identity, actual changed files, delivered behavior, checks, warnings,
   assumptions, residual risks, and unrelated failures. Worker results do not
   carry a failure count; the Sol ledger owns any retry count.
+- For a reproducible task-owned failure, Sol records a stable fingerprint,
+  check identity, hypothesis, evidence, and reset reason. Environment,
+  transport, timeout, and cancellation failures do not advance the streak. A
+  changed fingerprint, hypothesis, package, command, or passing check resets it.
+  The same owner handles the first four matching failures; the fifth requires a
+  material re-plan before another dispatch. A user override may change this
+  limit, but a worker never supplies the authoritative count.
 - Capture the baseline inventory before work. The canonical actual inventory is
   authoritative when a worker's claimed list differs. A warning is acceptable
   only when actual paths remain inside the allowlist; actual writes outside the
@@ -79,6 +92,10 @@
 - Structured handoff projects the task, emitted result, baseline inventory, and
   current diff into the reviewer packet. It accepts updates from stdin and
   preserves packet topology and atomic publication.
+- After compaction, restart, or interrupted continuation, reread the current
+  plan and task/result state, then reconcile status, tracked diff,
+  NUL-delimited inventory, and active package before the next state-changing
+  action. This is a resume check, not normal-path reconciliation infrastructure.
 
 ## Hard Boundaries
 
@@ -97,8 +114,13 @@ are represented as structured warnings, `needs_changes`, or `incomplete`.
 - Strict review is a paired/pre-mortem lane group selected explicitly by the
   user. The group preflight is the source of route and pinned model identity,
   and the group command is the single acceptance decision.
+- One preflight selects the strict route once. Do not probe models, retry a
+  semantic review automatically, or switch providers mid-flight. Provider or
+  lane failure is `incomplete`; remediation remains in the main flow.
 - Review packets contain the exact in-scope diff, task identity, validation, and
-  residual risks. Reviewers are read-only and do not write or deploy.
+  residual risks. The target is the current task revision against its captured
+  baseline; coalesce evidence once per integration or remediation wave.
+  Reviewers are read-only and do not write or deploy.
 
 ## Validation
 

@@ -89,6 +89,28 @@ Fast не запускает внешний review. Strict сохраняет pa
 но только после явного выбора. Проблемы reviewer и schema остаются честными
 warning или incomplete evidence и не превращаются в поддельный pass.
 
+## Операционные гарантии
+
+- Один package может владеть несколькими тесно связанными файлами. Параллельны
+  только packages с непересекающимися write scope и contracts; у каждого target
+  один writer на wave. Sol управляет порядком, конфликтами и интеграцией.
+- Каждый acceptance criterion связан с declared check ID или deterministic
+  evidence location. Worker checks дают ранний feedback, а main flow проверяет
+  integrated state.
+- Failure streak принадлежит Sol. Task-owned failure сохраняет стабильные
+  fingerprint, hypothesis, evidence и reset reason; environment и transport
+  failures не увеличивают streak. Пятый одинаковый failure требует material
+  re-plan, если owner явно не отменил этот предел.
+- После compaction, restart или interruption перед следующей записью сверяются
+  plan, task/result state, current diff, NUL-delimited inventory и active
+  package. Это resume check, а не normal-path reconciliation infrastructure.
+- Review packet использует current task revision относительно captured baseline,
+  полный in-scope diff и evidence, объединённые один раз за integration или
+  remediation wave. Reviewer не делает semantic retries.
+- Strict external lanes используют один выбранный preflight pinned route без
+  model probes и переключения provider в процессе. Недостающая evidence даёт
+  `incomplete`.
+
 ## Команды
 
 ```bash
@@ -116,3 +138,12 @@ handoff, code-reviewer, pi-worker, `tests/` и `tests/test_manifest.py`.
 
 В kit намеренно нет lease service, deployment recovery, installer и двусторонней
 синхронизации host.
+
+`manifest.json` является единственным names-only inventory portable roles и
+skills. Role files описывают host integration; host должен предоставлять или
+адаптировать указанные модели и capabilities. Bundled checks покрывают
+deterministic scripts и policy structure. Browser validation и реальный вызов
+Pi-модели требуют подходящего host environment и этими checks не подтверждаются.
+
+Подробности: [orchestration](docs/ORCHESTRATION.md),
+[code review](docs/CODE_REVIEW.md) и [English README](README.md).

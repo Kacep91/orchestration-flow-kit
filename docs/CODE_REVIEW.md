@@ -3,6 +3,8 @@
 Review зависит от выбранного flow mode, а не является второй системой
 планирования.
 
+## Режимы
+
 | Flow | Review | Решение |
 | --- | --- | --- |
 | `fast` | нет | достаточно worker result и checks |
@@ -11,6 +13,8 @@ Review зависит от выбранного flow mode, а не являет�
 
 Owner override фиксируется как `SKIPPED_BY_OWNER` или `OWNER_OVERRIDE`, а не как
 поддельный pass.
+
+## Packet
 
 Packet детерминированно собирается из одного task JSON, canonical worker result,
 точного diff, validation evidence и task-specific context. Reviewer работает
@@ -26,6 +30,42 @@ Structural source находится в
 `skills/code-reviewer/references/review-lane-result.v1.schema.json`. Python
 validator отвечает только за semantic relationships, verdict consistency,
 transport, preflight и group status.
+
+### Diff First, А Не Diff Only
+
+Review boundary это полный current in-scope diff относительно captured baseline
+задачи. Он исключает unrelated и уже принятые изменения, но сохраняет все
+additions и deletions текущей revision. Packet добавляет bounded contracts,
+callers, tests и risk context; reviewer не восстанавливает задачу из всего
+репозитория или chat history.
+
+Для Git target используется exact task diff. Для явно объявленных UTF-8 target
+вне Git до изменения снимается baseline, после чего `no_git_diff.py` публикует
+один exact unified diff. Actual changed-file inventory остаётся canonical.
+
+### Evidence В Packet
+
+Один packet собирается после integration, focused checks и применимой browser
+validation. Он содержит task identity и scope, delivered behavior packages,
+actual change inventory, relevant contracts и callers, полный diff, точные
+validation results, browser evidence или причину `NOT APPLICABLE`, residual
+risks и review contract.
+
+Каждый acceptance criterion связан с declared check ID или deterministic packet
+location. Evidence объединяется один раз за integration или remediation wave, а
+тот же packet обновляется atomically. Reviewers остаются read-only и не делают
+semantic retry; findings возвращаются в main flow для disposition и targeted
+validation.
+
+### Strict Transport
+
+Strict review использует один preflight-selected route и pinned model identities
+для всей группы. Model probes, semantic retries и mid-flight provider switches
+не выполняются. Missing, malformed или unavailable lane evidence даёт
+`incomplete`, а не поддельный pass. `--gate` превращает structured status в
+nonzero process gate только при явно выбранном strict gating.
+
+## Hard Boundaries
 
 Identity, scope, security, data-loss, destructive consent, foreign-change и
 actual allowlist нарушения остаются hard failure. Optional fields, provider

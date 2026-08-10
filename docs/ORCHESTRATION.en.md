@@ -111,6 +111,25 @@ violation, or an unconsented destructive/security/data-loss operation is hard.
 Other reviewer or schema problems are structured warnings, `needs_changes`, or
 `incomplete`.
 
+### Ownership And Failure State
+
+A package is the ownership unit and may cover several tightly coupled files.
+Parallel packages require disjoint write scopes and contracts, with one writer
+per target per wave. Sol owns sequencing, conflict resolution, integrated-state
+checks, and the authoritative failure ledger.
+
+For a reproducible task-owned failure, that ledger records the package and check,
+a stable fingerprint, the current hypothesis, evidence, and reset reason.
+Environment, transport, timeout, unavailable-service, and cancellation failures
+do not advance the streak. A passing check or changed fingerprint, hypothesis,
+package, or command resets it. The same owner handles the first four matching
+failures; the fifth requires a material re-plan unless the owner overrides that
+limit. The worker never supplies the authoritative count.
+
+Every acceptance criterion maps to a declared check ID or a deterministic
+location in the plan, canonical result, diff, or review packet. This mapping does
+not require another schema or evidence artifact.
+
 ## Inventory And Handoff
 
 Capture a baseline before implementation. `no_git_diff.py build` emits both the
@@ -124,6 +143,11 @@ contracts, browser evidence, and known gaps. It preserves topology, fences,
 unchanged sections, and atomic replacement; ordinary updates can come from
 stdin.
 
+After compaction, restart, or interrupted continuation, reread the current plan
+and task/result state, then reconcile status, tracked diff, NUL-delimited
+inventory, and the active package before any state-changing action. Normal
+uninterrupted execution adds no checkpoint, lease, or reconciliation service.
+
 ## Review Gate
 
 Fast skips review. Guarded uses one Sol lane. Strict uses only the explicitly
@@ -135,6 +159,27 @@ missing, invalid, and unexpected-lane warnings.
 The Pi runner is one isolated transport call. It publishes native metadata and
 accepts raw JSON or one outer `json` fence after normalization. Transport
 success is not semantic review acceptance.
+
+The review target is the current task revision against its captured baseline.
+The packet carries the complete in-scope diff and evidence coalesced once per
+integration or remediation wave; already accepted earlier revisions stay out of
+the target. Reviewer calls have no semantic corrective retry. One preflight pins
+the strict route and model identities for the group; there are no model probes,
+automatic external retries, or mid-flight provider switches. Missing or malformed
+lane evidence is `incomplete`, and remediation remains in the main flow.
+
+## Context And Host Boundaries
+
+Keep stable role policy, tools, schemas, and output contracts before dynamic task,
+diff, and evidence data. Deterministic ordering makes cache behavior measurable,
+but cache telemetry is an optimization signal, never an acceptance guarantee.
+Independent Pi calls remain isolated; a persistent session must not become the
+source of truth.
+
+`manifest.json` is the names-only inventory for portable roles and skills. Role
+files describe a host integration, so model and capability availability must be
+verified or adapted by that host. Bundled deterministic checks do not claim a
+real Pi invocation or browser scenario unless those checks were run separately.
 
 ## Explicit Non-Scope
 

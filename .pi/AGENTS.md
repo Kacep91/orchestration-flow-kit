@@ -31,6 +31,10 @@ repository is the active project.
 Sol owns classification, approval, routing, integration, and final decisions.
 Child roles consume one bounded packet and never delegate.
 
+Packages may span tightly coupled files. Parallel packages require disjoint
+write scopes and contracts, with one writer per target per wave. Sol verifies
+the integrated state and protects foreign changes.
+
 ## Native Roles
 
 `luna-worker` owns one behavior package from bounded discovery through focused
@@ -45,6 +49,12 @@ The root `skills/` directory remains the source for Python tools, validators,
 schemas, and result contracts. Pi guidance references those tools; it does not
 duplicate scripts under `.pi/`. Task JSON is the single task contract and the
 worker returns `ofk.worker-result.v2`.
+
+Each acceptance criterion maps to a declared check or deterministic evidence
+location. Sol, not the worker, owns failure streaks. A task-owned retry records
+the stable fingerprint, hypothesis, evidence, and reset reason and stays with
+the same owner; the fifth matching failure requires a material re-plan unless
+the owner explicitly overrides that limit.
 
 Use the root `skills/writing-plans/scripts/render_worker_packet.py`,
 `skills/writing-plans/scripts/validate_worker_result.py`,
@@ -65,9 +75,15 @@ Use the root `skills/writing-plans/scripts/render_worker_packet.py`,
 Use native `subagent_wait` or status notifications for async completion. Do not
 launch a nested Pi subprocess for native roles or chains.
 
+After an interrupted or compacted continuation, reread the plan and task/result
+state and reconcile status, current diff, NUL-delimited inventory, and active
+package before changing state. Do not add normal-path checkpoint machinery.
+
 ## Boundaries
 
 Preserve the packet allowlist and foreign changes. Do not add installers,
 leases, locks, provider probes, automatic retries, settings, extensions,
 sessions, or bidirectional synchronization. A native transport success is not
 semantic acceptance; validate structured reports before changing flow state.
+One preflight pins a strict route for the group; do not switch providers
+mid-flight. Missing or malformed lane evidence is `incomplete`.

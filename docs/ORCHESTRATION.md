@@ -107,6 +107,25 @@ allowlist, foreign-change violation и неразрешённая destructive/se
 loss операция являются hard failure. Остальные reviewer/schema проблемы это
 structured warning, `needs_changes` или `incomplete`.
 
+### Ownership И Failure State
+
+Package является единицей ownership и может включать несколько тесно связанных
+файлов. Параллельны только packages с непересекающимися write scope и contracts;
+у каждого target один writer на wave. Sol отвечает за sequencing, разрешение
+конфликтов, integrated-state checks и authoritative failure ledger.
+
+Для воспроизводимого task-owned failure ledger сохраняет package и check,
+стабильный fingerprint, текущую hypothesis, evidence и reset reason. Environment,
+transport, timeout, unavailable-service и cancellation не увеличивают streak.
+Passing check или изменение fingerprint, hypothesis, package или command
+сбрасывает его. Первые четыре одинаковых failure остаются у того же owner; пятый
+требует material re-plan, если owner явно не отменил предел. Worker никогда не
+передаёт authoritative count.
+
+Каждый acceptance criterion связан с declared check ID или deterministic
+location в plan, canonical result, diff или review packet. Для этого не создаётся
+новая schema или отдельный evidence artifact.
+
 ## Inventory И Handoff
 
 До реализации снимается baseline. `no_git_diff.py build` публикует точный
@@ -119,6 +138,11 @@ Machine sections строятся автоматически, а task-specific c
 evidence и known gaps вводятся явно. Topology, fences, неизменённые sections и
 atomic replacement сохраняются; обычные updates можно подавать через stdin.
 
+После compaction, restart или interrupted continuation нужно перечитать текущие
+plan и task/result state, затем сверить status, tracked diff, NUL-delimited
+inventory и active package перед любым state-changing action. В обычном
+непрерывном flow не добавляются checkpoint, lease или reconciliation service.
+
 ## Review Gate
 
 Fast пропускает review. Guarded использует одну Sol lane. Strict использует
@@ -129,6 +153,27 @@ source; validator требует exact lane set и печатает стабил
 Pi runner выполняет один изолированный transport call. Он публикует native
 metadata и принимает raw JSON либо один внешний `json` fence после normalization.
 Transport success сам по себе не означает semantic review acceptance.
+
+Review target это current task revision относительно captured baseline. Packet
+содержит полный in-scope diff и evidence, объединённые один раз за integration
+или remediation wave; уже принятые прежние revisions не входят в target.
+Reviewer calls не имеют semantic corrective retry. Один preflight фиксирует
+strict route и model identities для всей группы; model probes, automatic external
+retries и mid-flight provider switches запрещены. Missing или malformed lane
+evidence даёт `incomplete`, а remediation остаётся в main flow.
+
+## Context И Host Boundaries
+
+Stable role policy, tools, schemas и output contracts располагаются перед
+dynamic task, diff и evidence. Deterministic ordering позволяет измерять cache,
+но cache telemetry остаётся сигналом оптимизации, а не acceptance guarantee.
+Независимые Pi calls остаются изолированными; persistent session не становится
+source of truth.
+
+`manifest.json` является names-only inventory portable roles и skills. Role
+files описывают host integration, поэтому доступность моделей и capabilities
+проверяет или адаптирует сам host. Bundled deterministic checks не подтверждают
+real Pi invocation или browser scenario, если они не запускались отдельно.
 
 ## Явно исключено
 
