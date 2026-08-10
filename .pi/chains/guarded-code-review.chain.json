@@ -1,0 +1,13 @@
+{
+  "name": "guarded-code-review",
+  "description": "Run one advisory Sol review lane after a guarded worker check.",
+  "chain": [
+    {
+      "agent": "code-reviewer",
+      "model": "openai-codex/gpt-5.6-sol:high",
+      "as": "sol",
+      "outputSchema": "skills/code-reviewer/references/review-lane-result.v1.schema.json",
+      "task": "Review the prepared guarded task packet supplied as the task input. Consume only its exact target, diff, bounded evidence, and validation. Return one structured JSON result with kind code_review, mode simple, and lane sol. Do not rediscover, edit, invoke shell commands, delegate, or schedule a follow-up.\n\nPrepared task packet:\n{task}"
+    }
+  ]
+}

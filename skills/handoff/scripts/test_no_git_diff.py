@@ -29,10 +29,19 @@ class NoGitDiffTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
 
-    def run_cli(self, operation: str, paths: list[str], *, output: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def run_cli(
+        self,
+        operation: str,
+        paths: list[str],
+        *,
+        output: Path | None = None,
+        changed_output: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         command = [sys.executable, "-B", str(CLI), operation, "--baseline", "baseline.json"]
         if output is not None:
             command.extend(("--output", output.name))
+        if changed_output is not None:
+            command.extend(("--changed-files0", changed_output.name))
         for path in paths:
             command.extend(("--target", path))
         environment = os.environ.copy()
@@ -77,6 +86,25 @@ class NoGitDiffTests(unittest.TestCase):
         self.assertIn("@@ -0,0 +1 @@\n+added\n", diff)
         self.assertIn("@@ -1 +0,0 @@\n-gone\n", diff)
         self.assertNotIn("m-unchanged.txt", diff)
+
+    def test_build_emits_nul_delimited_changed_inventory(self) -> None:
+        (self.root / "changed.txt").write_text("before\n", encoding="utf-8")
+        (self.root / "same.txt").write_text("same\n", encoding="utf-8")
+        self.capture(["changed.txt", "same.txt", "created.txt"])
+        (self.root / "changed.txt").write_text("after\n", encoding="utf-8")
+        (self.root / "created.txt").write_text("created\n", encoding="utf-8")
+
+        inventory = self.root / "changed-files0"
+        result = self.run_cli(
+            "build",
+            ["same.txt", "created.txt", "changed.txt"],
+            output=self.output,
+            changed_output=inventory,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            inventory.read_bytes(), b"changed.txt\0created.txt\0"
+        )
 
     def test_empty_presence_transitions_have_exact_zero_line_evidence(self) -> None:
         created = "--- /dev/null\n+++ b/empty-created.txt\n@@ -0,0 +0,0 @@\n"

@@ -13,6 +13,12 @@ import sys
 import tempfile
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "writing-plans" / "scripts"))
+try:
+    from task_contract import ContractError, find_package, load_contract
+except ImportError:  # pragma: no cover - supports package-style imports in callers
+    from .task_contract import ContractError, find_package, load_contract
+
 
 TITLE = "Reviewer Task"
 SECTION_NAMES = (
@@ -185,12 +191,19 @@ def _reject_json_constant(value: str) -> None:
 
 def read_updates(path: Path) -> dict[str, Any]:
     try:
-        with path.open("r", encoding="utf-8") as stream:
+        if str(path) == "-":
             value = json.load(
-                stream,
+                sys.stdin,
                 object_pairs_hook=_object_pairs,
                 parse_constant=_reject_json_constant,
             )
+        else:
+            with path.open("r", encoding="utf-8") as stream:
+                value = json.load(
+                    stream,
+                    object_pairs_hook=_object_pairs,
+                    parse_constant=_reject_json_constant,
+                )
     except FileNotFoundError as exc:
         raise UpdateError(f"updates file not found: {path}") from exc
     except json.JSONDecodeError as exc:
@@ -346,17 +359,158 @@ def update_packet(packet_path: Path, updates_path: Path) -> None:
     atomic_replace(packet_path, result)
 
 
+def _read_object(path: Path) -> dict[str, Any]:
+    value = read_updates(path)
+    if not isinstance(value, dict):  # read_updates already enforces this
+        raise UpdateError(f"JSON object required: {path}")
+    return value
+
+
+def _structured_updates(
+    contract_path: Path,
+    worker_result_path: Path,
+    diff_path: Path,
+    semantic: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    try:
+        contract = load_contract(contract_path)
+        package = None
+    except ContractError as exc:
+        raise UpdateError(str(exc)) from exc
+    result = _read_object(worker_result_path)
+    if result.get("schema") != "ofk.worker-result.v2":
+        raise UpdateError("structured handoff requires an accepted ofk.worker-result.v2 result")
+    if result.get("status") != "passed":
+        raise UpdateError("structured handoff requires a passed worker result")
+    if result.get("task_id") != contract.get("task_id"):
+        raise UpdateError("worker result task_id does not match the task")
+    if result.get("revision") != contract.get("revision"):
+        raise UpdateError("worker result revision does not match the task")
+    if "consecutive_count" in result or (
+        isinstance(result.get("failure"), dict) and "consecutive_count" in result["failure"]
+    ):
+        raise UpdateError("worker result contains retired consecutive_count")
+    actual_changed_files = result.get("actual_changed_files")
+    if not isinstance(actual_changed_files, list):
+        raise UpdateError("accepted worker result must contain actual_changed_files")
+    package_id = result.get("package_id")
+    try:
+        package = find_package(contract, package_id)
+    except ContractError as exc:
+        raise UpdateError(str(exc)) from exc
+    if package is None:
+        raise UpdateError("worker result package is absent from the task")
+    machine = {
+        "Task Contract": json.dumps(contract, ensure_ascii=False, indent=2, sort_keys=True),
+        "Completed Packages": json.dumps(
+            [{"id": package_id, "status": result.get("status"), "delivered_behavior": result.get("delivered_behavior")}],
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ),
+        "Change Inventory": "\n".join(sorted(actual_changed_files)) or "(none)",
+        "Current Diff": {"file": str(diff_path)},
+        "Validation Ledger": json.dumps(result.get("checks", []), ensure_ascii=False, indent=2, sort_keys=True),
+        "Review Contract": json.dumps(
+            {
+                "task_id": contract.get("task_id"),
+                "revision": contract.get("revision"),
+                "package_id": package_id,
+                "flow_mode": contract.get("flow_mode", "fast"),
+                "objective": package.get("objective"),
+                "contracts": package.get("contracts"),
+            },
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ),
+        "Update Log": "Structured projection from the task and accepted worker result.",
+    }
+    if semantic:
+        allowed_semantic = {
+            "Relevant Contracts And Callers",
+            "Browser Evidence",
+            "Known Gaps And Risks",
+        }
+        unknown = sorted(set(semantic) - allowed_semantic)
+        if unknown:
+            raise UpdateError("structured semantic update has unknown section(s): " + ", ".join(unknown))
+        for name, value in semantic.items():
+            if not isinstance(value, str) or not value.strip():
+                raise UpdateError(f"structured section {name} must be non-empty text")
+            machine[name] = value
+    return machine
+
+
+def update_structured_packet(
+    packet_path: Path,
+    contract_path: Path,
+    worker_result_path: Path,
+    diff_path: Path,
+    semantic: dict[str, str] | None = None,
+) -> None:
+    updates = _structured_updates(contract_path, worker_result_path, diff_path, semantic)
+    if packet_path.exists():
+        current = packet_path.read_bytes()
+        updates["Update Log"] = {"append": "Structured handoff projection refreshed."}
+        result = _render_incremental(current, updates)
+    else:
+        required_semantic = {
+            "Relevant Contracts And Callers",
+            "Browser Evidence",
+            "Known Gaps And Risks",
+        }
+        missing = sorted(required_semantic - set(semantic or {}))
+        if missing:
+            raise UpdateError(
+                "structured initial creation requires explicit sections: " + ", ".join(missing)
+            )
+        for name in SECTION_NAMES:
+            updates.setdefault(name, "No evidence supplied.")
+        result = _render_initial(updates)
+    atomic_replace(packet_path, result)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", required=True, metavar="PATH")
-    parser.add_argument("--updates", required=True, metavar="PATH")
+    parser.add_argument("--updates", metavar="PATH", help="JSON updates path or - for stdin")
+    parser.add_argument("--structured", action="store_true")
+    parser.add_argument("--contract", metavar="JSON")
+    parser.add_argument("--worker-result", metavar="JSON")
+    parser.add_argument("--diff", metavar="PATH")
+    parser.add_argument("--contracts", "--relevant-contracts-and-callers", dest="contracts")
+    parser.add_argument("--browser-evidence", dest="browser_evidence")
+    parser.add_argument("--known-gaps", "--known-gaps-and-risks", dest="known_gaps")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        update_packet(Path(args.packet), Path(args.updates))
+        if args.structured or args.contract or args.worker_result or args.diff:
+            if not all((args.contract, args.worker_result, args.diff)):
+                raise UpdateError("structured mode requires task, worker result, and diff")
+            semantic = {
+                name: value
+                for name, value in (
+                    ("Relevant Contracts And Callers", args.contracts),
+                    ("Browser Evidence", args.browser_evidence),
+                    ("Known Gaps And Risks", args.known_gaps),
+                )
+                if value is not None
+            }
+            update_structured_packet(
+                Path(args.packet),
+                Path(args.contract),
+                Path(args.worker_result),
+                Path(args.diff),
+                semantic,
+            )
+        else:
+            if args.updates is None:
+                raise UpdateError("--updates is required outside structured mode")
+            update_packet(Path(args.packet), Path(args.updates))
     except (OSError, UnicodeError, UpdateError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

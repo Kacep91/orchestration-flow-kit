@@ -46,8 +46,8 @@ def _reject_json_constant(value: str) -> None:
 def _validate_path_text(value: Any, *, label: str = "path") -> str:
     if not isinstance(value, str) or not value:
         raise NoGitDiffError(f"{label} must be a non-empty string")
-    if any(ord(character) < 32 for character in value):
-        raise NoGitDiffError(f"{label} contains an unsafe control character")
+    if "\x00" in value:
+        raise NoGitDiffError(f"{label} contains NUL")
     try:
         Path(value)
     except (OSError, ValueError) as exc:
@@ -332,6 +332,28 @@ def build_diff(paths: Sequence[str], baseline_path: Path, output_path: Path) -> 
     _atomic_publish(output_path, render_diff(entries, current))
 
 
+def build_changed_files(
+    paths: Sequence[str], baseline_path: Path, output_path: Path
+) -> None:
+    """Publish the baseline-derived, NUL-delimited actual changed inventory."""
+
+    declared = validate_paths(paths)
+    _reject_publication_collisions(declared, (baseline_path, output_path))
+    _validate_destination(baseline_path, allow_existing=True)
+    _validate_destination(output_path, allow_existing=True)
+    entries = _read_baseline(baseline_path)
+    baseline_paths = {entry.path for entry in entries}
+    if baseline_paths != set(declared):
+        raise NoGitDiffError("target path-set drift while building changed inventory")
+    changed: list[str] = []
+    for entry in entries:
+        exists, content = _read_target(entry.path)
+        if exists != entry.exists or content != entry.content:
+            changed.append(entry.path)
+    data = "".join(f"{path}\0" for path in sorted(changed)).encode("utf-8")
+    _atomic_publish(output_path, data)
+
+
 def _add_target_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--target",
@@ -372,6 +394,13 @@ def build_parser() -> argparse.ArgumentParser:
     build = subparsers.add_parser("build", aliases=["diff"], help="build a unified diff")
     build.add_argument("--baseline", required=True, metavar="PATH")
     build.add_argument("--output", "--out", required=True, metavar="PATH")
+    build.add_argument(
+        "--changed-files0",
+        "--actual-changed-files0",
+        dest="changed_files0",
+        metavar="PATH",
+        help="publish the NUL-delimited baseline-derived changed-file inventory",
+    )
     _add_target_arguments(build)
     return parser
 
@@ -383,7 +412,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.operation == "capture":
             capture_baseline(paths, Path(args.baseline))
         else:
+            if args.changed_files0 and _physical_path(Path(args.output)) == _physical_path(Path(args.changed_files0)):
+                raise NoGitDiffError("diff output and changed-files0 output must be different")
             build_diff(paths, Path(args.baseline), Path(args.output))
+            if args.changed_files0:
+                build_changed_files(paths, Path(args.baseline), Path(args.changed_files0))
     except (NoGitDiffError, OSError, UnicodeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

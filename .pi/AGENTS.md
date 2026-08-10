@@ -1,0 +1,73 @@
+# Pi Native Overlay
+
+This directory is the tracked project overlay for native `pi-subagents` roles
+and saved chains. Pi loads the role frontmatter and chain JSON through its
+native project/package discovery; this repository does not add an installer or
+sync layer. Pi discovers `.pi/agents` and `.pi/chains` directly when this
+repository is the active project.
+
+## Owner Override
+
+- A clear current-turn owner instruction may waive repository-local planning,
+  approval sequencing, pre-mortem, or review gates. Record it as
+  `OWNER_OVERRIDE` or `SKIPPED_BY_OWNER`, never as a fabricated pass.
+- Approval is valid when stated; it does not depend on an artifact first being
+  moved to `PENDING`. Repeat approval only for a real scope, behavior, or risk
+  change.
+- Findings are advisory unless the user explicitly selected strict gating.
+  They do not expand scope or veto an owner override. Safety, destructive Git,
+  data-loss, security, and operation-specific consent boundaries remain hard.
+
+## Flow Modes
+
+- `fast` is the default. Dispatch one `luna-worker` package, run its declared
+  checks, validate `ofk.worker-result.v2`, and do not dispatch review.
+- `guarded` dispatches the worker and then the saved
+  `guarded-code-review` chain for one advisory Sol lane.
+- `strict` is explicit only. Use `strict-code-review` for paired Sol and
+  DeepSeek review lanes, or `strict-premortem` for the paired pre-mortem before
+  final-plan preparation. Missing external evidence is incomplete, not a pass.
+
+Sol owns classification, approval, routing, integration, and final decisions.
+Child roles consume one bounded packet and never delegate.
+
+## Native Roles
+
+`luna-worker` owns one behavior package from bounded discovery through focused
+checks and its local fix loop. `luna-fast-worker` is only for tightly bounded
+mechanical work. `code-reviewer` and `premortem` are read-only packet-first
+roles. Saved chains provide routing; fast flow intentionally has no review
+chain.
+
+## Canonical Artifacts
+
+The root `skills/` directory remains the source for Python tools, validators,
+schemas, and result contracts. Pi guidance references those tools; it does not
+duplicate scripts under `.pi/`. Task JSON is the single task contract and the
+worker returns `ofk.worker-result.v2`.
+
+Use the root `skills/writing-plans/scripts/render_worker_packet.py`,
+`skills/writing-plans/scripts/validate_worker_result.py`,
+`skills/handoff/scripts/update_review_packet.py`, and
+`skills/code-reviewer/scripts/validate_review_lane_result.py` as applicable.
+
+## Native Invocation
+
+- Fast: call `subagent({ agent: "luna-worker", task: <rendered packet>,
+  async: true })`; no review chain follows successful checks.
+- Guarded: after accepted worker output and focused checks, run
+  `/run-chain guarded-code-review -- <prepared reviewer packet>`.
+- Strict review: run `/run-chain strict-code-review -- <prepared reviewer
+  packet>` only after explicit strict selection.
+- Strict pre-mortem: run `/run-chain strict-premortem -- <prepared pre-mortem
+  packet>` only after explicit strict selection.
+
+Use native `subagent_wait` or status notifications for async completion. Do not
+launch a nested Pi subprocess for native roles or chains.
+
+## Boundaries
+
+Preserve the packet allowlist and foreign changes. Do not add installers,
+leases, locks, provider probes, automatic retries, settings, extensions,
+sessions, or bidirectional synchronization. A native transport success is not
+semantic acceptance; validate structured reports before changing flow state.

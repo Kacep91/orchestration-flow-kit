@@ -36,9 +36,11 @@ class TaskContractTests(unittest.TestCase):
 
     def payload(self) -> dict[str, object]:
         return {
-            "schema": "ofk.task-contract.v1",
+            "schema": "ofk.task-contract.v2",
             "task_id": "flow-contract-v1",
             "revision": 1,
+            "flow_mode": "guarded",
+            "approval": "OWNER_OVERRIDE",
             "goal": "Add a validated task contract",
             "assumptions": ["Python standard library is available"],
             "acceptance_criteria": [
@@ -83,7 +85,7 @@ class TaskContractTests(unittest.TestCase):
     def test_valid_contract_is_normalized_and_preserves_declared_order(self) -> None:
         loaded = self.load()
 
-        self.assertEqual(loaded["schema"], "ofk.task-contract.v1")
+        self.assertEqual(loaded["schema"], "ofk.task.v2")
         self.assertEqual(loaded["task_id"], "flow-contract-v1")
         self.assertEqual(loaded["revision"], 1)
         self.assertEqual([item["id"] for item in loaded["packages"]], ["P1", "P2"])  # type: ignore[index]
@@ -98,6 +100,9 @@ class TaskContractTests(unittest.TestCase):
                 self.load(value)
 
         self.assert_invalid({"schema": "ofk.task-contract.v0"}, "contract.schema")
+        for flow_mode in ("", "unknown", None, 3):
+            with self.subTest(flow_mode=flow_mode):
+                self.assert_invalid({"flow_mode": flow_mode}, "flow_mode")
         for task_id in ("", " ", "-bad", "bad id", ".bad"):
             with self.subTest(task_id=task_id):
                 self.assert_invalid({"task_id": task_id}, "contract.task_id")

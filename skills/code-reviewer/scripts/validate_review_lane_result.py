@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate structured review lanes and compute fail-closed lane groups."""
+"""Normalize structured review lanes and compute flow-aware group status."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Any
 
 
 SCHEMA = "ofk.review-lane-result.v1"
+SCHEMA_PATH = Path(__file__).resolve().parents[1] / "references" / "review-lane-result.v1.schema.json"
 ACCEPTANCE_SCHEMA = "ofk.review-acceptance.v1"
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 STOP_REASONS = frozenset(("pending", "stop", "length", "toolUse", "error", "aborted", "deferred"))
@@ -23,10 +24,11 @@ SEVERITIES = ("BLOCKER", "HIGH", "MEDIUM", "LOW")
 SEVERITY_RANK = {severity: index for index, severity in enumerate(SEVERITIES)}
 LANES = ("sol", "deepseek", "glm")
 MODES = ("premortem", "simple", "ordinary", "strong")
+FLOW_MODES = ("fast", "guarded", "strict")
 ROUTES = ("native", "opencode", "direct", "none")
 PRE_MORTEM_VERDICTS = ("PASS", "REVISE", "BLOCK")
 CODE_REVIEW_VERDICTS = ("APPROVED", "NEEDS_CHANGES", "BLOCKED")
-GATE_ACCEPTED_VERDICTS = frozenset((PRE_MORTEM_VERDICTS[0], CODE_REVIEW_VERDICTS[0]))
+GATE_ACCEPTED_VERDICTS = frozenset(("accepted", PRE_MORTEM_VERDICTS[0], CODE_REVIEW_VERDICTS[0]))
 EXIT_VALIDATION_ERROR = 1
 EXIT_GATE_REJECTION = 2
 ROUTE_ALIASES = {
@@ -83,6 +85,48 @@ class ReviewValidationError(ValueError):
 # Compatibility aliases make the failure type easy to discover for callers.
 ValidationError = ReviewValidationError
 LaneResultError = ReviewValidationError
+LAST_GROUP_DIAGNOSTICS: tuple[str, ...] = ()
+
+
+def _schema_structure() -> dict[str, frozenset[str] | tuple[str, ...]]:
+    """Read structural keys/enums from the bundled schema, failing closed."""
+
+    try:
+        raw = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ReviewValidationError(f"review schema unavailable or malformed: {SCHEMA_PATH}") from exc
+    if not isinstance(raw, dict) or raw.get("$id") != SCHEMA:
+        raise ReviewValidationError("review schema has an incompatible identity")
+    properties = raw.get("properties")
+    required = raw.get("required")
+    definitions = raw.get("$defs")
+    if not isinstance(properties, dict) or not isinstance(required, list) or not isinstance(definitions, dict):
+        raise ReviewValidationError("review schema is missing structural definitions")
+    report_keys = frozenset(required)
+    if set(properties) != report_keys:
+        raise ReviewValidationError("review schema report keys are inconsistent")
+    def enum(name: str) -> tuple[str, ...]:
+        value = properties.get(name, {}).get("enum") if isinstance(properties.get(name), dict) else None
+        if not isinstance(value, list) or not value or not all(isinstance(item, str) for item in value):
+            raise ReviewValidationError(f"review schema is missing {name} enum")
+        return tuple(value)
+    pre = definitions.get("pre_mortem_finding")
+    code = definitions.get("code_review_finding")
+    if not isinstance(pre, dict) or not isinstance(code, dict):
+        raise ReviewValidationError("review schema is missing finding definitions")
+    pre_keys = pre.get("required")
+    code_keys = code.get("required")
+    if not isinstance(pre_keys, list) or not isinstance(code_keys, list):
+        raise ReviewValidationError("review schema finding keys are malformed")
+    return {
+        "report": report_keys,
+        "kind": enum("kind"),
+        "mode": enum("mode"),
+        "lane": enum("lane"),
+        "verdict": enum("verdict"),
+        "pre_finding": frozenset(pre_keys),
+        "code_finding": frozenset(code_keys),
+    }
 
 
 def _object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -124,13 +168,21 @@ def _object(value: Any, field: str) -> dict[str, Any]:
     return value
 
 
-def _keys(value: Mapping[str, Any], allowed: frozenset[str], required: frozenset[str], field: str) -> None:
+def _keys(
+    value: Mapping[str, Any],
+    allowed: frozenset[str],
+    required: frozenset[str],
+    field: str,
+    *,
+    soft_unknown: bool = False,
+) -> list[str]:
     unknown = sorted(set(value) - allowed)
-    if unknown:
+    if unknown and not soft_unknown:
         raise ReviewValidationError(f"unknown {field} key(s): {', '.join(unknown)}")
     missing = sorted(required - set(value))
     if missing:
         raise ReviewValidationError(f"missing {field} key(s): {', '.join(missing)}")
+    return unknown
 
 
 def _string(value: Any, field: str) -> str:
@@ -258,11 +310,16 @@ def _validate_evidence(value: Any, field: str) -> list[str]:
     return _nonempty_string_list(value, field)
 
 
-def _validate_finding(value: Any, kind: str, index: int) -> dict[str, Any]:
+def _validate_finding(
+    value: Any, kind: str, index: int, warnings: list[str]
+) -> dict[str, Any]:
     field = f"findings[{index}]"
     finding = _object(value, field)
-    allowed = PRE_MORTEM_FINDING_KEYS if kind == "pre_mortem" else CODE_REVIEW_FINDING_KEYS
-    _keys(finding, allowed, allowed, field)
+    structure = _schema_structure()
+    allowed = structure["pre_finding"] if kind == "pre_mortem" else structure["code_finding"]
+    unknown = _keys(finding, allowed, allowed, field, soft_unknown=True)
+    if unknown:
+        warnings.append(f"ignored unknown {field} key(s): {', '.join(unknown)}")
     normalized = {
         "id": _identifier(finding["id"], f"{field}.id"),
         "severity": _string(finding["severity"], f"{field}.severity"),
@@ -286,16 +343,19 @@ def _validate_finding(value: Any, kind: str, index: int) -> dict[str, Any]:
     return normalized
 
 
-def _validate_findings(value: Any, kind: str) -> list[dict[str, Any]]:
+def _validate_findings(value: Any, kind: str, warnings: list[str]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ReviewValidationError("findings must be a list")
-    findings = [_validate_finding(item, kind, index) for index, item in enumerate(value)]
+    findings = [
+        _validate_finding(item, kind, index, warnings) for index, item in enumerate(value)
+    ]
     ids = [finding["id"] for finding in findings]
     if len(ids) != len(set(ids)):
         raise ReviewValidationError("findings must not contain duplicate IDs")
-    ranks = [SEVERITY_RANK[finding["severity"]] for finding in findings]
-    if ranks != sorted(ranks):
-        raise ReviewValidationError("findings must be ordered from highest to lowest severity")
+    canonical = sorted(findings, key=lambda finding: (SEVERITY_RANK[finding["severity"]], finding["id"]))
+    if findings != canonical:
+        warnings.append("findings reordered from highest to lowest severity")
+        findings = canonical
     return findings
 
 
@@ -329,21 +389,28 @@ def validate_report(
     """
 
     value = load_json(report)
+    structure = _schema_structure()
     result = _object(value, "report")
-    _keys(result, REPORT_KEYS, REPORT_KEYS, "report")
+    warnings: list[str] = []
+    unknown = _keys(
+        result, structure["report"], structure["report"], "report", soft_unknown=True
+    )
+    if unknown:
+        warnings.append(f"ignored unknown report key(s): {', '.join(unknown)}")
     if result["schema"] != SCHEMA:
         raise ReviewValidationError(f"report.schema must be {SCHEMA}")
     result_kind = _string(result["kind"], "report.kind")
-    if result_kind not in KINDS:
+    if result_kind not in structure["kind"]:
         raise ReviewValidationError("report.kind must be pre_mortem or code_review")
     result_task_id = _identifier(result["task_id"], "report.task_id")
     result_revision = _positive_integer(result["revision"], "report.revision")
     result_round = _positive_integer(result["round"], "report.round")
     result_mode = _string(result["mode"], "report.mode")
+    result_mode = {"guarded": "simple", "strict": "premortem"}.get(result_mode, result_mode)
     result_lane = _string(result["lane"], "report.lane")
-    if result_mode not in MODES:
+    if result_mode not in structure["mode"]:
         raise ReviewValidationError(f"report.mode must be one of {', '.join(MODES)}")
-    if result_lane not in LANES:
+    if result_lane not in structure["lane"]:
         raise ReviewValidationError(f"report.lane must be one of {', '.join(LANES)}")
     if result_mode == "premortem":
         if result_kind != "pre_mortem" or result_lane not in {"sol", "deepseek"}:
@@ -366,16 +433,21 @@ def validate_report(
         expected_round_value, "expected round"
     ):
         raise ReviewValidationError("report.round does not match expected round")
-    if mode is not None and result_mode != _string(mode, "expected mode"):
+    expected_report_mode = None if mode is None else {"guarded": "simple", "strict": "premortem"}.get(
+        _string(mode, "expected mode"), _string(mode, "expected mode")
+    )
+    if expected_report_mode is not None and result_mode != expected_report_mode:
         raise ReviewValidationError("report.mode does not match expected mode")
     if lane is not None and result_lane != _string(lane, "expected lane"):
         raise ReviewValidationError("report.lane does not match expected lane")
     if kind is not None and result_kind != _string(kind, "expected kind"):
         raise ReviewValidationError("report.kind does not match expected kind")
 
-    findings = _validate_findings(result["findings"], result_kind)
+    findings = _validate_findings(result["findings"], result_kind, warnings)
     verdict = _string(result["verdict"], "report.verdict")
     allowed_verdicts = PRE_MORTEM_VERDICTS if result_kind == "pre_mortem" else CODE_REVIEW_VERDICTS
+    if not set(allowed_verdicts).issubset(set(structure["verdict"])):
+        raise ReviewValidationError("review schema verdict enum is incompatible")
     if verdict not in allowed_verdicts:
         raise ReviewValidationError(
             f"report.verdict must be one of {', '.join(sorted(allowed_verdicts))}"
@@ -383,9 +455,10 @@ def validate_report(
     highest = findings[0]["severity"] if findings else None
     expected_verdict = _expected_verdict(result_kind, len(findings), highest)
     if verdict != expected_verdict:
-        raise ReviewValidationError(
-            f"report.verdict is inconsistent with findings; expected {expected_verdict}"
+        warnings.append(
+            f"report.verdict {verdict} replaced by canonical verdict {expected_verdict}"
         )
+        verdict = expected_verdict
     if metadata is not None:
         validate_transport_metadata(
             metadata,
@@ -404,6 +477,7 @@ def validate_report(
         "lane": result_lane,
         "findings": findings,
         "verdict": verdict,
+        "warnings": sorted(set(warnings)),
     }
 
 
@@ -479,6 +553,12 @@ def validate_transport_metadata(
 
 
 def _required_lanes(mode: str, route: str) -> tuple[str, ...]:
+    if mode == "fast":
+        return ()
+    if mode == "guarded":
+        return ("sol",)
+    if mode == "strict":
+        return ("sol", "deepseek")
     if mode == "simple":
         return ("sol",)
     if mode in {"premortem", "ordinary"}:
@@ -490,7 +570,11 @@ def _required_lanes(mode: str, route: str) -> tuple[str, ...]:
 
 def _group_verdict(mode: str, reports: Iterable[dict[str, Any]], complete: bool) -> str:
     if not complete:
+        if mode in {"fast", "guarded", "strict"}:
+            return "incomplete"
         return "INCOMPLETE"
+    if mode in {"fast", "guarded", "strict"}:
+        return "needs_changes" if any(report["findings"] for report in reports) else "accepted"
     if mode == "premortem":
         verdicts = [report["verdict"] for report in reports]
         if "BLOCK" in verdicts:
@@ -516,6 +600,8 @@ def _group_inputs(value: Any) -> dict[str, Any]:
             entries = value["lanes"]
         elif "reports" in value:
             entries = value["reports"]
+        elif set(value) & {"task_id", "revision", "round", "mode", "route"}:
+            entries = {}
         else:
             entries = value
     else:
@@ -558,9 +644,12 @@ def validate_group(
     round: int | None = None,
     mode: str | None = None,
     route: str | None = None,
+    preflight: str | bytes | Path | Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate the available lane reports and compute a deterministic acceptance object."""
 
+    global LAST_GROUP_DIAGNOSTICS
+    LAST_GROUP_DIAGNOSTICS = ()
     raw = load_json(group)
     container = raw if isinstance(raw, dict) else {}
     lane_inputs = _group_inputs(raw)
@@ -580,28 +669,83 @@ def validate_group(
                 raise ReviewValidationError(f"group.{field} does not match expected value")
     task_id_value = task_id if task_id is not None else container.get("task_id")
     revision_value = revision if revision is not None else container.get("revision")
-    round_value = round if round is not None else container.get("round")
+    round_value = round if round is not None else container.get("round", 1)
     mode_value = mode if mode is not None else container.get("mode")
-    route_value = route if route is not None else container.get("route")
+    route_value = route if route is not None else container.get(
+        "route", "none" if mode_value == "fast" else "native" if mode_value == "guarded" else None
+    )
+    preflight_models: dict[str, str | None] = {}
+    if preflight is not None:
+        preflight_value = _object(load_json(preflight), "preflight")
+        _keys(
+            preflight_value,
+            frozenset(("route", "models", "providers", "route_reason")),
+            frozenset(("route", "models")),
+            "preflight",
+        )
+        preflight_route = _normalize_route(preflight_value["route"], "preflight.route")
+        raw_models = _object(preflight_value["models"], "preflight.models")
+        _keys(
+            raw_models,
+            frozenset(("deepseek", "glm")),
+            frozenset(("deepseek", "glm")),
+            "preflight.models",
+        )
+        for lane_name in ("deepseek", "glm"):
+            model_value = raw_models[lane_name]
+            if model_value is not None:
+                preflight_models[lane_name] = _string(model_value, f"preflight.models.{lane_name}")
+            else:
+                preflight_models[lane_name] = None
+        if route_value is not None and _normalize_route(route_value) != preflight_route:
+            raise ReviewValidationError("group route does not match authoritative preflight route")
+        route_value = preflight_route
     task_id_value = _identifier(task_id_value, "task_id")
     revision_value = _positive_integer(revision_value, "revision")
     round_value = _positive_integer(round_value, "round")
     mode_value = _string(mode_value, "mode")
     route_value = _normalize_route(route_value)
-    if mode_value not in MODES:
-        raise ReviewValidationError(f"mode must be one of {', '.join(MODES)}")
+    if mode_value not in MODES and mode_value not in FLOW_MODES:
+        raise ReviewValidationError(f"mode must be one of {', '.join((*FLOW_MODES, *MODES))}")
     if route_value not in ROUTES:
         raise ReviewValidationError(f"route must be one of {', '.join(ROUTES)}")
 
+    route_is_valid = (
+        (mode_value == "fast" and route_value in {"native", "none"})
+        or (mode_value == "guarded" and route_value == "native")
+        or (mode_value == "strict" and route_value in {"opencode", "direct"})
+        or (mode_value == "simple" and route_value == "native")
+        or (mode_value in {"premortem", "ordinary", "strong"} and route_value in {"opencode", "direct"})
+    )
     required = _required_lanes(mode_value, route_value)
     valid_reports: dict[str, dict[str, Any]] = {}
     invalid_lanes: set[str] = set()
+    diagnostics: list[str] = []
+    provided = set(lane_inputs)
+    if preflight is not None:
+        for lane in required:
+            if lane != "sol" and not preflight_models.get(lane):
+                diagnostics.append(f"{lane}: preflight has no selected model")
+                invalid_lanes.add(lane)
+    if not route_is_valid:
+        diagnostics.append(f"group: route {route_value} is invalid for mode {mode_value}")
+    for extra in sorted(provided - set(required)):
+        invalid_lanes.add(extra)
+        diagnostics.append(f"{extra}: unexpected lane; exact required set is {','.join(required)}")
+    for missing in sorted(set(required) - provided):
+        diagnostics.append(f"{missing}: missing required lane")
+    report_mode = {
+        "guarded": "simple",
+    }.get(mode_value, mode_value)
     for lane, entry in lane_inputs.items():
         if lane not in LANES:
             invalid_lanes.add(lane)
+            if lane not in required:
+                diagnostics.append(f"{lane}: unknown lane")
             continue
         if not isinstance(entry, dict) or "report" not in entry:
             invalid_lanes.add(lane)
+            diagnostics.append(f"{lane}: missing report")
             continue
         try:
             report = validate_report(
@@ -609,24 +753,42 @@ def validate_group(
                 task_id=task_id_value,
                 revision=revision_value,
                 expected_round=round_value,
-                mode=mode_value,
+                mode=None if mode_value == "strict" else report_mode,
                 lane=lane,
             )
             if lane != "sol":
                 if "metadata" not in entry:
                     raise ReviewValidationError(f"{lane} lane requires transport metadata")
-                validate_transport_metadata(entry["metadata"], lane=lane, route=route_value)
-        except ReviewValidationError:
+                validate_transport_metadata(
+                    entry["metadata"],
+                    lane=lane,
+                    route=route_value,
+                    expected_model=preflight_models.get(lane) if preflight is not None else None,
+                )
+        except ReviewValidationError as exc:
             invalid_lanes.add(lane)
+            diagnostics.append(f"{lane}: {exc}")
             continue
         valid_reports[lane] = report
+        diagnostics.extend(f"{lane}: {warning}" for warning in report.get("warnings", ()))
 
-    route_is_valid = (
-        (mode_value == "simple" and route_value == "native")
-        or (mode_value in {"premortem", "ordinary", "strong"} and route_value in {"opencode", "direct"})
-    )
-    complete = route_is_valid and not invalid_lanes and all(
-        lane in valid_reports for lane in required
+    if mode_value == "strict" and valid_reports:
+        strict_shapes = {(report["kind"], report["mode"]) for report in valid_reports.values()}
+        allowed_strict_shapes = {
+            ("code_review", "ordinary"),
+            ("pre_mortem", "premortem"),
+        }
+        if len(strict_shapes) != 1 or not strict_shapes.issubset(allowed_strict_shapes):
+            diagnostics.append(
+                "group: strict lanes must agree on code_review/ordinary or pre_mortem/premortem"
+            )
+            invalid_lanes.update(valid_reports)
+
+    complete = (
+        route_is_valid
+        and not invalid_lanes
+        and provided == set(required)
+        and all(lane in valid_reports for lane in required)
     )
     accepted_reports = [valid_reports[lane] for lane in required if lane in valid_reports]
     finding_refs = [
@@ -635,9 +797,15 @@ def validate_group(
         for finding in report["findings"]
     ]
     degraded = mode_value == "strong" and route_value in {"direct", "none"}
+    LAST_GROUP_DIAGNOSTICS = tuple(sorted(set(diagnostics)))
+    group_kind = (
+        accepted_reports[0]["kind"]
+        if accepted_reports
+        else "pre_mortem" if mode_value == "premortem" else "code_review"
+    )
     return {
         "schema": ACCEPTANCE_SCHEMA,
-        "kind": "pre_mortem" if mode_value == "premortem" else "code_review",
+        "kind": group_kind,
         "task_id": task_id_value,
         "revision": revision_value,
         "round": round_value,
@@ -648,6 +816,8 @@ def validate_group(
         "degraded": degraded,
         "complete": complete,
         "verdict": _group_verdict(mode_value, accepted_reports, complete),
+        "status": _group_verdict(mode_value, accepted_reports, complete),
+        "warnings": list(LAST_GROUP_DIAGNOSTICS),
         "finding_refs": finding_refs,
     }
 
@@ -697,6 +867,7 @@ def _build_parser() -> argparse.ArgumentParser:
     group.add_argument("--round", dest="round_number", type=int)
     group.add_argument("--mode")
     group.add_argument("--route")
+    group.add_argument("--preflight", metavar="JSON")
     group.add_argument("--report", action="append", default=[])
     group.add_argument("--metadata", action="append", default=[])
     group.add_argument("--gate", action="store_true", help="return exit two for a rejected decision")
@@ -736,6 +907,7 @@ def _group_command(args: argparse.Namespace) -> dict[str, Any]:
             round=args.round_number,
             mode=args.mode,
             route=args.route,
+            preflight=Path(args.preflight) if args.preflight else None,
         )
     report_paths = _parse_lane_path(args.report, "report")
     metadata_paths = _parse_lane_path(args.metadata, "metadata")
@@ -751,7 +923,8 @@ def _group_command(args: argparse.Namespace) -> dict[str, Any]:
             "mode": args.mode,
             "route": args.route,
             "lanes": lanes,
-        }
+        },
+        preflight=Path(args.preflight) if args.preflight else None,
     )
 
 
@@ -774,6 +947,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"review-validator: {exc}", file=sys.stderr)
         return EXIT_VALIDATION_ERROR
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    if args.command == "group" and LAST_GROUP_DIAGNOSTICS:
+        print("\n".join(LAST_GROUP_DIAGNOSTICS), file=sys.stderr)
     if args.command == "group" and args.gate and result["verdict"] not in GATE_ACCEPTED_VERDICTS:
         return EXIT_GATE_REJECTION
     return 0

@@ -154,14 +154,16 @@ class ReviewLaneValidationTests(unittest.TestCase):
         with self.assertRaises(validator.ReviewValidationError):
             validator.load_strict_json('{"value":1e999}')
 
-    def test_wrong_identity_and_unknown_fields_are_rejected(self) -> None:
+    def test_wrong_identity_is_rejected_and_unknown_fields_warn(self) -> None:
         wrong_task = _report(task_id="wrong-task")
         with self.assertRaises(validator.ReviewValidationError):
             validator.validate_report(wrong_task, task_id=TASK_ID)
         unknown = _report(extra="not allowed")
-        self.assertInvalid(unknown)
+        result = validator.validate_report(unknown)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(result["warnings"], ["ignored unknown report key(s): extra"])
 
-    def test_duplicate_ids_and_severity_order_are_rejected(self) -> None:
+    def test_duplicate_ids_are_rejected_and_severity_order_is_canonicalized(self) -> None:
         duplicate = _report(
             findings=[_pre_finding("PM-001", severity="HIGH"), _pre_finding("PM-001", severity="LOW")],
             verdict="REVISE",
@@ -171,21 +173,29 @@ class ReviewLaneValidationTests(unittest.TestCase):
             findings=[_pre_finding("PM-001", severity="LOW"), _pre_finding("PM-002", severity="HIGH")],
             verdict="REVISE",
         )
-        self.assertInvalid(out_of_order)
+        result = validator.validate_report(out_of_order)
+        self.assertEqual([finding["severity"] for finding in result["findings"]], ["HIGH", "LOW"])
+        self.assertIn("findings reordered from highest to lowest severity", result["warnings"])
 
-    def test_verdict_must_match_findings(self) -> None:
-        self.assertInvalid(_report(findings=[_pre_finding()], verdict="PASS"))
-        self.assertInvalid(
-            _report(kind="code_review", mode="simple", findings=[], verdict="NEEDS_CHANGES")
+    def test_verdict_is_canonicalized_from_findings(self) -> None:
+        cases = (
+            (_report(findings=[_pre_finding()], verdict="PASS"), "REVISE"),
+            (_report(kind="code_review", mode="simple", findings=[], verdict="NEEDS_CHANGES"), "APPROVED"),
+            (
+                _report(
+                    kind="code_review",
+                    mode="simple",
+                    findings=[_code_finding(severity="BLOCKER")],
+                    verdict="NEEDS_CHANGES",
+                ),
+                "BLOCKED",
+            ),
         )
-        self.assertInvalid(
-            _report(
-                kind="code_review",
-                mode="simple",
-                findings=[_code_finding(severity="BLOCKER")],
-                verdict="NEEDS_CHANGES",
-            )
-        )
+        for report, expected in cases:
+            with self.subTest(expected=expected):
+                result = validator.validate_report(report)
+                self.assertEqual(result["verdict"], expected)
+                self.assertTrue(any("canonical verdict" in warning for warning in result["warnings"]))
 
     def test_mode_kind_and_lane_combinations_are_strict(self) -> None:
         self.assertInvalid(_report(mode="simple", lane="deepseek", kind="code_review"))
@@ -299,6 +309,76 @@ class ReviewLaneValidationTests(unittest.TestCase):
         self.assertFalse(result["degraded"])
         self.assertEqual(result["verdict"], "APPROVED")
 
+    def test_fast_guarded_and_strict_flow_statuses(self) -> None:
+        fast = validator.validate_group({"task_id": TASK_ID, "revision": 1, "mode": "fast"})
+        self.assertEqual(fast["status"], "accepted")
+
+        guarded = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "mode": "guarded",
+                "lanes": {"sol": {"report": _report(kind="code_review", mode="simple")}},
+            }
+        )
+        self.assertEqual(guarded["status"], "accepted")
+        strict = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "mode": "strict",
+                "route": "direct",
+                "lanes": {
+                    "sol": {"report": _report(kind="pre_mortem", mode="premortem")},
+                    "deepseek": {
+                        "report": _report(kind="pre_mortem", mode="premortem", lane="deepseek"),
+                        "metadata": _metadata("deepseek", "direct"),
+                    },
+                },
+            }
+        )
+        self.assertEqual(strict["status"], "accepted")
+        self.assertEqual(strict["kind"], "pre_mortem")
+
+        strict_review = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "mode": "strict",
+                "route": "direct",
+                "lanes": {
+                    "sol": {"report": _report(kind="code_review", mode="ordinary")},
+                    "deepseek": {
+                        "report": _report(
+                            kind="code_review", mode="ordinary", lane="deepseek"
+                        ),
+                        "metadata": _metadata("deepseek", "direct"),
+                    },
+                },
+            }
+        )
+        self.assertEqual(strict_review["status"], "accepted")
+        self.assertEqual(strict_review["kind"], "code_review")
+
+    def test_strict_group_rejects_mixed_review_and_premortem_shapes(self) -> None:
+        result = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "mode": "strict",
+                "route": "direct",
+                "lanes": {
+                    "sol": {"report": _report(kind="code_review", mode="ordinary")},
+                    "deepseek": {
+                        "report": _report(mode="premortem", lane="deepseek"),
+                        "metadata": _metadata("deepseek", "direct"),
+                    },
+                },
+            }
+        )
+        self.assertEqual(result["status"], "incomplete")
+        self.assertTrue(any("strict lanes must agree" in warning for warning in result["warnings"]))
+
     def test_simple_group_requires_the_native_route(self) -> None:
         result = validator.validate_group(
             {
@@ -387,6 +467,8 @@ class ReviewLaneValidationTests(unittest.TestCase):
                 "degraded",
                 "complete",
                 "verdict",
+                "status",
+                "warnings",
                 "finding_refs",
             },
         )
@@ -413,6 +495,67 @@ class ReviewLaneValidationTests(unittest.TestCase):
         self.assertTrue(result["degraded"])
         self.assertEqual(result["required_lanes"], ["sol", "deepseek"])
         self.assertEqual(result["accepted_lanes"], ["sol", "deepseek"])
+
+    def test_direct_strong_rejects_an_unexpected_glm_lane(self) -> None:
+        group = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "strong",
+            "route": "direct",
+            "lanes": {
+                "sol": {"report": _report(kind="code_review", mode="strong")},
+                "deepseek": {
+                    "report": _report(kind="code_review", mode="strong", lane="deepseek"),
+                    "metadata": _metadata("deepseek", "direct"),
+                },
+                "glm": {
+                    "report": _report(kind="code_review", mode="strong", lane="glm"),
+                    "metadata": _metadata("glm", "direct"),
+                },
+            },
+        }
+        result = validator.validate_group(group)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["accepted_lanes"], ["sol", "deepseek"])
+        self.assertEqual(
+            validator.LAST_GROUP_DIAGNOSTICS,
+            ("glm: unexpected lane; exact required set is sol,deepseek",),
+        )
+
+    def test_group_uses_authoritative_preflight_models(self) -> None:
+        group = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "ordinary",
+            "route": "opencode",
+            "lanes": {
+                "sol": {"report": _report(kind="code_review", mode="ordinary")},
+                "deepseek": {
+                    "report": _report(kind="code_review", mode="ordinary", lane="deepseek"),
+                    "metadata": _metadata("deepseek"),
+                },
+            },
+        }
+        preflight = {
+            "route": "opencode-go",
+            "models": {
+                "deepseek": "opencode-go/deepseek-v4-pro",
+                "glm": "opencode-go/glm-5.2",
+            },
+        }
+        result = validator.validate_group(group, preflight=preflight)
+        self.assertTrue(result["complete"])
+        wrong = dict(group)
+        wrong["lanes"] = dict(group["lanes"])
+        wrong["lanes"]["deepseek"] = {
+            "report": group["lanes"]["deepseek"]["report"],
+            "metadata": _metadata("deepseek", model="wrong/model"),
+        }
+        rejected = validator.validate_group(wrong, preflight=preflight)
+        self.assertFalse(rejected["complete"])
+        self.assertIn("deepseek: metadata.model is not the pinned model", validator.LAST_GROUP_DIAGNOSTICS)
 
     def test_none_strong_group_is_degraded_and_blocked(self) -> None:
         result = validator.validate_group(
@@ -562,7 +705,10 @@ class ReviewLaneValidationTests(unittest.TestCase):
                     exit_code, output, error = run_cli("group", str(paths[name]), "--gate")
                     self.assertEqual(exit_code, expected_code)
                     self.assertEqual(output, validator.validate_group(group))
-                    self.assertEqual(error, "")
+                    if name == "incomplete":
+                        self.assertEqual(error, "deepseek: missing required lane\n")
+                    else:
+                        self.assertEqual(error, "")
 
             exit_code, output, error = run_cli("group", str(paths["needs-changes"]))
             self.assertEqual(exit_code, 0)

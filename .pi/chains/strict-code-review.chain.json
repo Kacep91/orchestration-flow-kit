@@ -1,0 +1,26 @@
+{
+  "name": "strict-code-review",
+  "description": "Run paired Sol and DeepSeek strict review lanes in parallel.",
+  "chain": [
+    {
+      "parallel": [
+        {
+          "agent": "code-reviewer",
+          "model": "openai-codex/gpt-5.6-sol:high",
+          "as": "sol",
+          "outputSchema": "skills/code-reviewer/references/review-lane-result.v1.schema.json",
+          "task": "Review the prepared strict task packet supplied as the task input. Act as the Sol lane only. Consume its exact target, diff, bounded evidence, and validation. Return one structured JSON result with kind code_review, mode ordinary, and lane sol. Do not rediscover, edit, invoke shell commands, delegate, or schedule a follow-up.\n\nPrepared task packet:\n{task}"
+        },
+        {
+          "agent": "code-reviewer",
+          "model": "opencode-go/deepseek-v4-pro:max",
+          "as": "deepseek",
+          "outputSchema": "skills/code-reviewer/references/review-lane-result.v1.schema.json",
+          "task": "Review the prepared strict task packet supplied as the task input. Act as the DeepSeek lane only. Consume its exact target, diff, bounded evidence, and validation. Return one structured JSON result with kind code_review, mode ordinary, and lane deepseek. Do not rediscover, edit, invoke shell commands, delegate, or schedule a follow-up.\n\nPrepared task packet:\n{task}"
+        }
+      ],
+      "concurrency": 2,
+      "failFast": false
+    }
+  ]
+}

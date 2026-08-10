@@ -314,6 +314,46 @@ def _has_unresolved_operation_intent(text: str) -> bool:
     return active_fence is not None
 
 
+def _strict_json_object(text: str) -> tuple[str, dict[str, Any]]:
+    """Accept raw JSON or one outer lowercase ``json`` fence, and nothing else."""
+
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if len(lines) < 3 or lines[0].strip() != "```json" or lines[-1].strip() != "```":
+            raise _PiOutputError("Pi returned prose or a non-json Markdown fence")
+        inner = "\n".join(lines[1:-1])
+        if not inner.strip() or "```" in inner:
+            raise _PiOutputError("Pi returned multiple or malformed JSON fences")
+        published = inner + "\n"
+        parse_value = inner
+    else:
+        if "```" in candidate or not candidate:
+            raise _PiOutputError("Pi returned prose instead of one JSON object")
+        published = text
+        parse_value = candidate
+
+    def duplicate(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValueError(f"duplicate JSON key: {name}")
+            result[name] = value
+        return result
+
+    try:
+        value = json.loads(
+            parse_value,
+            object_pairs_hook=duplicate,
+            parse_constant=_reject_json_constant,
+        )
+    except (TypeError, ValueError) as exc:
+        raise _PiOutputError("Pi returned invalid inner JSON") from exc
+    if not isinstance(value, dict):
+        raise _PiOutputError("Pi returned a JSON value other than an object")
+    return published, value
+
+
 def _parse_json_output(value: bytes) -> tuple[bytes, dict[str, Any]]:
     try:
         text = value.decode("utf-8")
@@ -387,7 +427,11 @@ def _parse_json_output(value: bytes) -> tuple[bytes, dict[str, Any]]:
             "Pi returned unresolved operation intent",
             native_metadata=native_metadata,
         )
-    return accepted, native_metadata
+    try:
+        accepted_text, _ = _strict_json_object(accepted_text)
+    except _PiOutputError as exc:
+        raise _PiOutputError(str(exc), native_metadata=native_metadata) from exc
+    return accepted_text.encode("utf-8"), native_metadata
 
 
 def _acquire_lock(output: Path):

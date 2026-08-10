@@ -1,0 +1,136 @@
+"""Deterministic checks for the tracked native Pi overlay."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+EXPECTED_FILES = {
+    ".pi/AGENTS.md",
+    ".pi/agents/code-reviewer.md",
+    ".pi/agents/luna-fast-worker.md",
+    ".pi/agents/luna-worker.md",
+    ".pi/agents/premortem.md",
+    ".pi/chains/guarded-code-review.chain.json",
+    ".pi/chains/strict-code-review.chain.json",
+    ".pi/chains/strict-premortem.chain.json",
+    ".pi/skills/code-reviewer/SKILL.md",
+    ".pi/skills/handoff/SKILL.md",
+    ".pi/skills/systematic-debugging/SKILL.md",
+    ".pi/skills/technical-premortem/SKILL.md",
+    ".pi/skills/writing-plans/SKILL.md",
+}
+
+
+class PiOverlayTests(unittest.TestCase):
+    def test_native_overlay_files_and_no_script_copy(self) -> None:
+        for relative in sorted(EXPECTED_FILES):
+            self.assertTrue((ROOT / relative).is_file(), relative)
+
+        self.assertFalse((ROOT / ".pi" / "scripts").exists())
+        for skill in (
+            "code-reviewer",
+            "handoff",
+            "systematic-debugging",
+            "technical-premortem",
+            "writing-plans",
+        ):
+            self.assertFalse((ROOT / ".pi" / "skills" / skill / "scripts").exists())
+
+    def test_saved_chains_use_native_roles_and_expected_lanes(self) -> None:
+        guarded = self._load_chain("guarded-code-review.chain.json")
+        self.assertEqual(guarded["name"], "guarded-code-review")
+        self.assertEqual(len(guarded["chain"]), 1)
+        guarded_step = guarded["chain"][0]
+        self.assertEqual(guarded_step["agent"], "code-reviewer")
+        self.assertEqual(guarded_step["as"], "sol")
+        self.assertEqual(guarded_step["model"], "openai-codex/gpt-5.6-sol:high")
+        self.assertIn("mode simple", guarded_step["task"])
+
+        strict = self._load_chain("strict-code-review.chain.json")
+        strict_steps = strict["chain"][0]["parallel"]
+        self.assertEqual(
+            {step["as"] for step in strict_steps}, {"sol", "deepseek"}
+        )
+        self.assertEqual(
+            {step["agent"] for step in strict_steps}, {"code-reviewer"}
+        )
+        self.assertEqual(
+            next(step for step in strict_steps if step["as"] == "deepseek")["model"],
+            "opencode-go/deepseek-v4-pro:max",
+        )
+        for step in strict_steps:
+            self.assertIn("mode ordinary", step["task"])
+
+        premortem = self._load_chain("strict-premortem.chain.json")
+        premortem_steps = premortem["chain"][0]["parallel"]
+        self.assertEqual(
+            {step["as"] for step in premortem_steps}, {"sol", "deepseek"}
+        )
+        self.assertEqual(
+            {step["agent"] for step in premortem_steps}, {"premortem"}
+        )
+        for step in premortem_steps:
+            self.assertIn("mode premortem", step["task"])
+
+        for step in (*strict_steps, *premortem_steps, guarded_step):
+            self.assertEqual(
+                step["outputSchema"],
+                "skills/code-reviewer/references/review-lane-result.v1.schema.json",
+            )
+            self.assertNotIn("/Users/", step["outputSchema"])
+
+    def test_overlay_documents_simplified_modes_and_v2_result(self) -> None:
+        overlay = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((ROOT / ".pi").rglob("*"))
+            if path.is_file()
+        )
+        self.assertIn("fast", overlay)
+        self.assertIn("guarded", overlay)
+        self.assertIn("strict", overlay)
+        self.assertIn("ofk.worker-result.v2", overlay)
+        self.assertNotIn("ofk.worker-result.v1", overlay)
+        self.assertNotIn("run_pi_worker.py", overlay)
+        self.assertNotIn("mandatory paired", overlay.lower())
+        self.assertNotIn("review for every", overlay.lower())
+        self.assertIn("skills/writing-plans/scripts", overlay)
+
+    def test_bilingual_docs_keep_detailed_flow_diagrams(self) -> None:
+        for relative in (
+            "README.md",
+            "README.ru.md",
+            "docs/ORCHESTRATION.en.md",
+            "docs/ORCHESTRATION.md",
+        ):
+            document = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("```mermaid", document, relative)
+            self.assertIn("flowchart", document, relative)
+            for marker in (
+                "flow_mode",
+                "task.json",
+                "worker-result.v2",
+                "inventory",
+                "checks",
+                "fast",
+                "guarded",
+                "strict",
+            ):
+                self.assertIn(marker, document, f"{relative}: {marker}")
+
+    @staticmethod
+    def _load_chain(name: str) -> dict:
+        path = ROOT / ".pi" / "chains" / name
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise AssertionError(f"{name} must contain an object")
+        return value
+
+
+if __name__ == "__main__":
+    unittest.main()

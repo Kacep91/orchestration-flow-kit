@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
@@ -256,6 +257,67 @@ class ReviewPacketUpdaterTests(unittest.TestCase):
 
         self.assertEqual(self.packet.read_bytes(), before)
         self.assertEqual(list(self.root.glob(f".{self.packet.name}.*")), [])
+
+    def test_updates_can_be_read_from_stdin_without_closing_it(self) -> None:
+        stream = io.StringIO(json.dumps({"Task Contract": "from stdin"}))
+        with mock.patch.object(updater.sys, "stdin", stream):
+            self.assertEqual(updater.read_updates(Path("-")), {"Task Contract": "from stdin"})
+        self.assertFalse(stream.closed)
+
+    def test_structured_projection_generates_machine_sections_and_appends_log(self) -> None:
+        contract = {
+            "schema": "ofk.task.v2",
+            "task_id": "structured-task",
+            "revision": 2,
+            "flow_mode": "guarded",
+            "approval": "OWNER_OVERRIDE",
+            "goal": "Implement the package",
+            "package": {
+                "id": "P1",
+                "owner": "luna-worker",
+                "write_allowlist": ["z.txt", "a.txt"],
+            },
+            "checks": [{"id": "C1", "command": "python3 -B check.py"}],
+        }
+        result = {
+            "schema": "ofk.worker-result.v2",
+            "task_id": "structured-task",
+            "revision": 2,
+            "package_id": "P1",
+            "status": "passed",
+            "actual_changed_files": ["z.txt", "a.txt"],
+            "delivered_behavior": "The package is complete",
+            "checks": [{"id": "C1", "status": "pass", "evidence": "passed"}],
+            "assumptions": [],
+            "residual_risks": [],
+            "unrelated_failures": [],
+            "warnings": [],
+        }
+        contract_path = self.root / "contract.json"
+        result_path = self.root / "result.json"
+        diff_path = self.root / "current.diff"
+        contract_path.write_text(json.dumps(contract), encoding="utf-8")
+        result_path.write_text(json.dumps(result), encoding="utf-8")
+        diff_path.write_text("--- a/a.txt\n+++ b/a.txt\n", encoding="utf-8")
+        semantic = {
+            "Relevant Contracts And Callers": "caller evidence",
+            "Browser Evidence": "NOT APPLICABLE",
+            "Known Gaps And Risks": "Missing fact: NONE",
+        }
+
+        updater.update_structured_packet(
+            self.packet, contract_path, result_path, diff_path, semantic
+        )
+        bodies = self.section_bodies()
+        self.assertIn('"flow_mode": "guarded"', bodies["Task Contract"].decode())
+        self.assertEqual(bodies["Change Inventory"], b"a.txt\nz.txt")
+        self.assertIn(b"```diff", bodies["Current Diff"])
+        self.assertIn(b"caller evidence", bodies["Relevant Contracts And Callers"])
+
+        updater.update_structured_packet(
+            self.packet, contract_path, result_path, diff_path, semantic
+        )
+        self.assertIn(b"Structured handoff projection refreshed.", self.section_bodies()["Update Log"])
 
 
 if __name__ == "__main__":
