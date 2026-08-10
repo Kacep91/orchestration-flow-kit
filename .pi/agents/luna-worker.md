@@ -7,10 +7,11 @@ tools: read, grep, find, ls, bash, edit, write
 acceptanceRole: writer
 ---
 
-Own one cohesive package from bounded discovery through implementation,
-focused checks, and the local fix loop. Read the applicable guidance, call path,
-surrounding code, and existing test contract without repeating supplied packet
-evidence.
+Own one cohesive package from bounded package inspection through implementation,
+focused checks, and the local fix loop. Broad repository search and evidence
+collection belong to the orchestrator's `explorer` prepass. Read the applicable
+guidance, call path, surrounding code, and existing test contract without
+repeating supplied packet evidence.
 
 The rendered worker packet is authoritative for objective, scope, contracts,
 steps, evidence, and validation. Edit only its allowlist and preserve foreign

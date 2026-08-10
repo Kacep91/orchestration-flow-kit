@@ -22,6 +22,14 @@ Atomic lookup разрешён только для одного точного �
 authoritative source. Неоднозначность и synthesis используют обычный explorer
 flow.
 
+Стандартный Luna `explorer` используется по умолчанию для широкого repository
+search, mapping call paths и ownership, а также сбора evidence. Каждый
+независимый question получает одного bounded explorer; параллельны только
+независимые questions. Packet содержит exact paths, 1-based lines, короткие raw
+excerpts, facts, inferences и unknowns. Sol синтезирует packet и перечитывает
+critical sources. `deepseek-explorer` не подставляется автоматически и доступен
+только как explicit opt-in.
+
 Tracked overlay `.pi/` предоставляет native roles и saved chains. Общие Python
 tools и schemas остаются canonical в `skills/`; overlay не добавляет installer,
 sync и дублирующее дерево scripts.
@@ -31,8 +39,15 @@ sync и дублирующее дерево scripts.
 ```mermaid
 flowchart TD
     REQUEST["Запрос"] --> KIND{"Lookup или изменение?"}
-    KIND -->|Lookup| ANSWER["Ответ без plan"]
-    KIND -->|Изменение или bug| PLAN[".tasks/<slug>/plan.md\nдопущения, scope, checks"]
+    KIND -->|Lookup| ATOMIC{"Один exact source?"}
+    ATOMIC -->|Да| ANSWER["Ответ без plan"]
+    ATOMIC -->|Нет| LOOKUP_EXPLORER["explorer\npaths, lines, excerpts"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nпроверка critical source"]
+    SYNTH --> ANSWER
+    KIND -->|Изменение или bug| DISCOVERY{"Нужен broad discovery?"}
+    DISCOVERY -->|Да| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
+    CHANGE_EXPLORER --> PLAN[".tasks/<slug>/plan.md\nдопущения, scope, checks"]
+    DISCOVERY -->|Нет| PLAN
     PLAN --> RISK{"Выбран strict pre-mortem?"}
     RISK -->|Нет| TASK[".tasks/<slug>/task.json\nidentity, revision, package, checks"]
     RISK -->|Да| PM["strict-premortem chain\nprepared packet, Sol + DeepSeek"]
@@ -79,8 +94,8 @@ flowchart TD
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
     class PLAN,TASK,RESULT,INVENTORY,EMIT artifact;
-    class KIND,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
-    class WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
+    class KIND,ATOMIC,DISCOVERY,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
     class PM,SOL,PAIRED,GROUP review;
     class STOP stop;
 ```

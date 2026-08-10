@@ -31,9 +31,16 @@ the overlay.
 
 ```mermaid
 flowchart TD
-    REQUEST["Request"] --> LOOKUP{"Read-only lookup?"}
-    LOOKUP -->|Yes| ANSWER["Answer without changes"]
-    LOOKUP -->|No| PLAN["Human plan\n.tasks/<slug>/plan.md"]
+    REQUEST["Request"] --> KIND{"Lookup or change?"}
+    KIND -->|Lookup| ATOMIC{"One exact source?"}
+    ATOMIC -->|Yes| ANSWER["Answer without changes"]
+    ATOMIC -->|No| LOOKUP_EXPLORER["explorer\nbounded evidence"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nverify critical sources"]
+    SYNTH --> ANSWER
+    KIND -->|Change| DISCOVERY{"Broad discovery needed?"}
+    DISCOVERY -->|Yes| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
+    CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
+    DISCOVERY -->|No| PLAN
     PLAN --> PRECHECK{"Explicit strict\npre-mortem?"}
     PRECHECK -->|No| TASK["One task JSON\n.tasks/<slug>/task.json"]
     PRECHECK -->|Yes| PREMORTEM["strict-premortem chain\nSol + DeepSeek"]
@@ -81,8 +88,8 @@ flowchart TD
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
     class PLAN,TASK,RESULT,INVENTORY,VALIDATE artifact;
-    class LOOKUP,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
+    class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
     class PREMORTEM,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```
@@ -94,6 +101,10 @@ pass.
 
 ## Operational Guarantees
 
+- One exact source is read directly. Broader repository search and evidence
+  collection use the standard Luna `explorer` by default, one bounded question
+  per independent lane. Sol receives paths, lines, and raw excerpts, then
+  verifies critical sources. `deepseek-explorer` is explicit opt-in only.
 - One package may own several tightly coupled files. Parallel packages are
   allowed only for disjoint write scopes and contracts, with one writer per
   target per wave. Sol sequences, resolves conflicts, and verifies integration.

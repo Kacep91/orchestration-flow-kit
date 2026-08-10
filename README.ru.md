@@ -29,9 +29,16 @@ tools и schemas остаются canonical в `skills/` и не дублиру�
 
 ```mermaid
 flowchart TD
-    REQUEST["Запрос"] --> LOOKUP{"Только lookup?"}
-    LOOKUP -->|Да| ANSWER["Ответ без изменений"]
-    LOOKUP -->|Нет| PLAN["Human plan\n.tasks/<slug>/plan.md"]
+    REQUEST["Запрос"] --> KIND{"Lookup или изменение?"}
+    KIND -->|Lookup| ATOMIC{"Один exact source?"}
+    ATOMIC -->|Да| ANSWER["Ответ без изменений"]
+    ATOMIC -->|Нет| LOOKUP_EXPLORER["explorer\nbounded evidence"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nпроверка critical sources"]
+    SYNTH --> ANSWER
+    KIND -->|Изменение| DISCOVERY{"Нужен broad discovery?"}
+    DISCOVERY -->|Да| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
+    CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
+    DISCOVERY -->|Нет| PLAN
     PLAN --> PRECHECK{"Явный strict\npre-mortem?"}
     PRECHECK -->|Нет| TASK["Один task JSON\n.tasks/<slug>/task.json"]
     PRECHECK -->|Да| PREMORTEM["strict-premortem chain\nSol + DeepSeek"]
@@ -79,8 +86,8 @@ flowchart TD
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
     class PLAN,TASK,RESULT,INVENTORY,VALIDATE artifact;
-    class LOOKUP,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
+    class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
     class PREMORTEM,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```
@@ -91,6 +98,10 @@ warning или incomplete evidence и не превращаются в подд�
 
 ## Операционные гарантии
 
+- Один exact source читается напрямую. Более широкий repository search и сбор
+  evidence по умолчанию выполняет стандартный Luna `explorer`: один bounded
+  question на независимую lane. Sol получает paths, lines и raw excerpts, затем
+  проверяет critical sources. `deepseek-explorer` только explicit opt-in.
 - Один package может владеть несколькими тесно связанными файлами. Параллельны
   только packages с непересекающимися write scope и contracts; у каждого target
   один writer на wave. Sol управляет порядком, конфликтами и интеграцией.

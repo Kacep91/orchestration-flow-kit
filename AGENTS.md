@@ -59,6 +59,14 @@
 - Atomic lookup is allowed only for one exact authoritative source and a
   deterministic fact. Ambiguity, synthesis, or multiple sources escalates to
   the normal read-only explorer path.
+- Use the standard Luna `explorer` by default for repository search, call-path
+  mapping, ownership lookup, and evidence collection beyond that atomic case.
+  Give each independent question one bounded explorer; parallelize only truly
+  independent questions. The explorer returns paths, 1-based lines, short raw
+  excerpts, facts, inferences, and unknowns. Sol synthesizes that packet and
+  directly verifies critical sources instead of trusting a lossy summary.
+- `deepseek-explorer` is not a default or automatic fallback. Use it only when
+  the user explicitly requests that role.
 
 ## Roles And Execution
 
@@ -71,6 +79,9 @@
   bounded mechanical work. Do not delegate recursively.
 - Every worker reads applicable guidance, edits only its allowlist, runs the
   declared checks, inspects its diff, and fixes failures caused by its work.
+- Complete broad discovery before worker dispatch when practical. A worker may
+  inspect surrounding code needed for its bounded package, but should not repeat
+  an already supplied repository-wide search.
 - The renderer consumes the single task JSON and publishes one package
   atomically. A retry may contain only a delta for the same owner and package;
   it must not replace scope or identity.

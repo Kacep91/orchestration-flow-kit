@@ -22,6 +22,13 @@ An atomic lookup is permitted only when one exact authoritative source answers
 one deterministic factual question. Ambiguous or synthesized evidence uses the
 normal explorer path.
 
+The standard Luna `explorer` is the default for broader repository search,
+call-path and ownership mapping, and evidence collection. Give each independent
+question one bounded explorer and parallelize only independent questions. Its
+packet carries exact paths, 1-based lines, short raw excerpts, facts, inferences,
+and unknowns. Sol synthesizes the packet and rereads critical sources. Do not
+automatically substitute `deepseek-explorer`; it is explicit opt-in only.
+
 The tracked `.pi/` overlay provides native roles and saved chains. Shared Python
 tools and schemas stay canonical under `skills/`; the overlay adds no installer,
 sync, or duplicate script tree.
@@ -31,8 +38,15 @@ sync, or duplicate script tree.
 ```mermaid
 flowchart TD
     REQUEST["Request"] --> KIND{"Lookup or change?"}
-    KIND -->|Lookup| ANSWER["Answer without a plan"]
-    KIND -->|Change or bug| PLAN[".tasks/<slug>/plan.md\nassumptions, scope, checks"]
+    KIND -->|Lookup| ATOMIC{"One exact source?"}
+    ATOMIC -->|Yes| ANSWER["Answer without a plan"]
+    ATOMIC -->|No| LOOKUP_EXPLORER["explorer\npaths, lines, excerpts"]
+    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\ncritical-source verification"]
+    SYNTH --> ANSWER
+    KIND -->|Change or bug| DISCOVERY{"Broad discovery needed?"}
+    DISCOVERY -->|Yes| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
+    CHANGE_EXPLORER --> PLAN[".tasks/<slug>/plan.md\nassumptions, scope, checks"]
+    DISCOVERY -->|No| PLAN
     PLAN --> RISK{"Strict pre-mortem selected?"}
     RISK -->|No| TASK[".tasks/<slug>/task.json\nidentity, revision, package, checks"]
     RISK -->|Yes| PM["strict-premortem chain\nprepared packet, Sol + DeepSeek"]
@@ -79,8 +93,8 @@ flowchart TD
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
     class PLAN,TASK,RESULT,INVENTORY,EMIT artifact;
-    class KIND,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
-    class WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
+    class KIND,ATOMIC,DISCOVERY,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
     class PM,SOL,PAIRED,GROUP review;
     class STOP stop;
 ```

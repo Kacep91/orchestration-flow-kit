@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_FILES = {
     ".pi/AGENTS.md",
     ".pi/agents/code-reviewer.md",
+    ".pi/agents/explorer.md",
     ".pi/agents/luna-fast-worker.md",
     ".pi/agents/luna-worker.md",
     ".pi/agents/premortem.md",
@@ -100,6 +101,19 @@ class PiOverlayTests(unittest.TestCase):
         self.assertNotIn("mandatory paired", overlay.lower())
         self.assertNotIn("review for every", overlay.lower())
         self.assertIn("skills/writing-plans/scripts", overlay)
+
+    def test_standard_explorer_is_the_default_discovery_role(self) -> None:
+        policy = (ROOT / ".pi" / "AGENTS.md").read_text(encoding="utf-8")
+        explorer = (ROOT / ".pi" / "agents" / "explorer.md").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('agent: "explorer"', policy)
+        self.assertIn("Never select `deepseek-explorer` automatically", policy)
+        self.assertIn("name: explorer", explorer)
+        self.assertIn("model: openai-codex/gpt-5.6-luna", explorer)
+        self.assertIn("default Pi role", explorer)
+        self.assertFalse((ROOT / ".pi" / "agents" / "deepseek-explorer.md").exists())
 
     def test_bilingual_docs_keep_detailed_flow_diagrams(self) -> None:
         for relative in (

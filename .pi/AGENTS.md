@@ -18,6 +18,18 @@ repository is the active project.
   They do not expand scope or veto an owner override. Safety, destructive Git,
   data-loss, security, and operation-specific consent boundaries remain hard.
 
+## Discovery Routing
+
+- Read one exact authoritative source directly for one deterministic fact.
+- For every broader repository search, call-path or ownership map, or evidence
+  collection task, dispatch the native `explorer` role by default. Give one
+  bounded question to each explorer and parallelize only independent questions.
+- Explorer output contains exact paths, 1-based lines, short raw excerpts,
+  facts, inferences, and unknowns. Sol synthesizes it and rereads critical
+  sources; the evidence packet is not an unverified replacement for source.
+- Never select `deepseek-explorer` automatically or as fallback. It may run only
+  when the user explicitly requests that role.
+
 ## Flow Modes
 
 - `fast` is the default. Dispatch one `luna-worker` package, run its declared
@@ -37,11 +49,12 @@ the integrated state and protects foreign changes.
 
 ## Native Roles
 
-`luna-worker` owns one behavior package from bounded discovery through focused
-checks and its local fix loop. `luna-fast-worker` is only for tightly bounded
-mechanical work. `code-reviewer` and `premortem` are read-only packet-first
-roles. Saved chains provide routing; fast flow intentionally has no review
-chain.
+`explorer` is the default read-only search and evidence role. `luna-worker` owns
+one behavior package from bounded package discovery through focused checks and
+its local fix loop; it does not repeat a supplied broad evidence search.
+`luna-fast-worker` is only for tightly bounded mechanical work. `code-reviewer`
+and `premortem` are read-only packet-first roles. Saved chains provide routing;
+fast flow intentionally has no review chain.
 
 ## Canonical Artifacts
 
@@ -63,6 +76,9 @@ Use the root `skills/writing-plans/scripts/render_worker_packet.py`,
 
 ## Native Invocation
 
+- Discovery: call `subagent({ agent: "explorer", task: <bounded evidence
+  question>, async: true })`. Do not substitute `deepseek-explorer` unless the
+  user explicitly named it.
 - Fast: call `subagent({ agent: "luna-worker", task: <rendered packet>,
   async: true })`; no review chain follows successful checks.
 - Guarded: after accepted worker output and focused checks, run

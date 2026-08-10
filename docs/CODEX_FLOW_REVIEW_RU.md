@@ -31,6 +31,8 @@ clone удалены.
 - baseline-derived NUL-delimited inventory является canonical;
 - allowed claimed/actual mismatch даёт warning, но не подменяет actual files;
 - каждый acceptance criterion связан с check ID или deterministic evidence;
+- широкий repository search и сбор evidence по умолчанию выполняет стандартный
+  Luna `explorer`; `deepseek-explorer` используется только по явному запросу;
 - package может включать связанные файлы, но parallel packages имеют disjoint
   scopes/contracts и одного writer на target в wave;
 - failure fingerprint, hypothesis, evidence и reset reason принадлежат Sol
