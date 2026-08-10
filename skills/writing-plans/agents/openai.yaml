@@ -1,4 +1,4 @@
 interface:
   display_name: "Writing Plans"
   short_description: "Compact or wave-based scoped implementation plans"
-  default_prompt: "Use $writing-plans to create the smallest complete implementation plan with explicit allowlists, validation, and an Approval: PENDING gate; final-plan preparation does not authorize implementation."
+  default_prompt: "Use $writing-plans to classify one of five task paths, create the smallest complete plan with explicit allowlists and proportional approval, preserve Sol-owned failure streaks, and render packets only when the exact approved task contract matches."

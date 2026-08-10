@@ -22,13 +22,17 @@ proposing or applying a fix.
 3. **Test one hypothesis**: state `I think X is the root cause because Y`, run the smallest
    diagnostic or regression test, and change one variable at a time. Keep unknowns explicit.
 4. **Fix and verify**: implement the smallest root-cause fix only after evidence supports it; rerun
-   the original reproduction and focused regression checks. Record task-owned failures in the
-   plan execution ledger. The same Luna owner handles the first four consecutive matching
+   the original reproduction and focused regression checks. Sol owns the persisted task-owned
+   streak in the plan execution ledger. For the next matching failure, look back to the latest
+   row for the same package, command, fingerprint, and hypothesis and increment it, ignoring
+   intervening environment/transport or other non-counting sentinel rows. A worker
+   `consecutive_count: 0` is not a reset. The same Luna owner handles the first four matching
    fingerprints. On the fifth, stop unchanged retries and return the package, ledger, evidence,
    and hypothesis to Sol for a material re-plan before Luna-only execution can resume. Reuse the
    same Luna when its context remains useful; start one fresh Luna Max only when stale context is
    a diagnosed risk. If Sol cannot form a materially different plan, stop as blocked. A different
-   fingerprint, hypothesis, or passing check resets the count and must record why.
+   fingerprint, hypothesis, package/command, material change, or passing check resets the count
+   and must record why.
 
 Use the bundled references when needed: [root-cause-tracing.md](references/root-cause-tracing.md),
 [defense-in-depth.md](references/defense-in-depth.md), and

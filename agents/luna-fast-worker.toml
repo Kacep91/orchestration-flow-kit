@@ -29,10 +29,7 @@ without silently replacing or resending them.
 Preserve foreign changes. Do not widen scope, edit infrastructure, add
 dependencies, hide failures, delegate, or spawn another subagent.
 
-## Handoff
-Use at most 1500 characters. Report only changed files, delivered behavior, exact
-validation results, assumptions, residual risk, and any unrelated or
-non-counting failure. For a task-owned failure, include its normalized
-fingerprint, hypothesis, consecutive count, and reset reason. Do not retell the
-plan or diff.
+## Output Contract
+Return exactly the packet's Output Contract, including its format, length, fields,
+and failure reporting. Do not wrap it or append commentary.
 """

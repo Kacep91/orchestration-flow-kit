@@ -1,52 +1,63 @@
 # Strong Review
 
-Strong review is one session-bounded dispatch containing exactly two independent lanes over the
-same complete `.tasks/<slug>/reviewer.task.md`:
+Strong review is one session-bounded, mutually exclusive group over the same
+complete `.tasks/<slug>/reviewer.task.md`. It uses the native Sol High lane and
+the external lanes selected by `check_review_usage.py`:
 
-- one native `code-reviewer` on `gpt-5.6-sol` with reasoning `high`;
-- one external `opencode-go/kimi-k3` lane with reasoning `max` and no tools.
+- `opencode-go`: DeepSeek and GLM;
+- `deepseek`: direct DeepSeek only, with a degraded result;
+- `none`: no external dispatch and incomplete evidence.
 
-Set the session-used flag before launching either lane. The native lane returns findings through
-its subagent result. Kimi must return exactly one final line in the form
-`Verdict: APPROVED|NEEDS_CHANGES|BLOCKED`. Launch it once with this deterministic direct invocation:
+Every lane returns exactly one `ofk.review-lane-result.v1` JSON object. The
+canonical [schema](review-lane-result.v1.schema.json) and
+[validator](../scripts/validate_review_lane_result.py) define the report
+contract; this reference does not duplicate its fields. The model never emits
+the validator-produced `ofk.review-acceptance.v1` group result.
 
-Both lanes read the same self-contained packet and, after correctness and contract checks, each
-makes one compact replacement-first complexity pass over executable logic in scope. The pass asks
-whether deletion, existing repository reuse, a standard-library or native capability, YAGNI removal,
-or a smaller equivalent applies. A complexity finding must name a concrete target and replacement
-(or `nothing` for deletion) and use one canonical tag: `delete`, `stdlib`, `native`, `yagni`, or
-`shrink`. The packet keeps its existing section topology; relevant context and the Review Contract
-carry this lens so the secondary lane is self-contained. This is not a new mode, packet heading,
-parser field, or `ponytail-review` companion. Both lanes remain read-only, exact-target,
-findings-first, and outside broad security analysis.
+Run the quota check once before dispatch, set the session-used flag before the
+first lane, and do not retry or switch providers mid-flight. Every selected
+external lane receives the same packet, `--thinking max`, no tools, and no OMP.
 
 ```bash
-tmp_report=""
-if pi_bin="$(command -v pi)" &&
-  tmp_report="$(mktemp ".tasks/<slug>/.kimi-review.report.XXXXXX")" &&
-  "$pi_bin" \
-    -p \
-    --model opencode-go/kimi-k3 \
-    --thinking max \
-    --no-tools \
-    --no-extensions \
-    --no-skills \
-    --no-prompt-templates \
-    --no-context-files \
-    --no-session \
-    "@.tasks/<slug>/reviewer.task.md" \
-    >"$tmp_report" &&
-  [[ -s "$tmp_report" ]] &&
-  [[ "$(grep -Ec '^Verdict: (APPROVED|NEEDS_CHANGES|BLOCKED)[[:space:]]*$' "$tmp_report")" -eq 1 ]] &&
-  mv -f "$tmp_report" ".tasks/<slug>/kimi-review.report.md"; then
-  :
-else
-  echo "degraded strong review: Kimi transport failed; diagnostic output: ${tmp_report:-not-created}" >&2
-fi
+python3 skills/pi-worker/scripts/check_review_usage.py
+
+# For the opencode-go route, run both external lanes.
+python3 skills/pi-worker/scripts/run_pi_worker.py \
+  --model opencode-go/deepseek-v4-pro \
+  --thinking max \
+  --task-file .tasks/<slug>/reviewer.task.md \
+  --cwd . \
+  --out .tasks/<slug>/deepseek-review.report.json \
+  --timeout 1200
+
+python3 skills/pi-worker/scripts/run_pi_worker.py \
+  --model opencode-go/glm-5.2 \
+  --thinking max \
+  --task-file .tasks/<slug>/reviewer.task.md \
+  --cwd . \
+  --out .tasks/<slug>/glm-review.report.json \
+  --timeout 1200
 ```
 
-The orchestrator compares both findings against the packet and writes the aggregate only when an
-artifact is needed. Any accepted material finding yields `NEEDS_CHANGES`. If Kimi fails, do not
-retry or substitute a model; report degraded strong review and use the Sol findings plus the
-transport limitation. Leave any rejected temporary report in place as diagnostic evidence; never
-replace the accepted report with it. Do not schedule an automatic follow-up review after remediation.
+```bash
+# For the direct fallback route, run only DeepSeek and mark the group degraded.
+python3 skills/pi-worker/scripts/run_pi_worker.py \
+  --model deepseek/deepseek-v4-pro \
+  --thinking max \
+  --task-file .tasks/<slug>/reviewer.task.md \
+  --cwd . \
+  --out .tasks/<slug>/deepseek-review.report.json \
+  --timeout 1200
+```
+
+Validate each report with report mode, then validate the complete lane set with
+group mode. A missing, failed, transport-invalid, schema-invalid, or
+semantically inconsistent selected lane is incomplete evidence, not a passing
+review. The group validator computes completeness, degradation, finding
+references, and the precedence verdict. Do not infer a verdict from process
+exit status or replace a failed report with another model.
+
+After correctness and contract checks, each lane makes one compact
+replacement-first complexity pass. This remains part of the selected review,
+not a separate mode or a `ponytail-review` companion. Do not schedule an
+automatic follow-up after remediation.

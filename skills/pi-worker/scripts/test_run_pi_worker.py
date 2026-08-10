@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -12,10 +13,63 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("run_pi_worker.py").resolve()
+sys.path.insert(0, str(SCRIPT.parent))
+import run_pi_worker  # noqa: E402
+
+
+def _usage(*, optional: bool = False) -> dict[str, object]:
+    usage: dict[str, object] = {
+        "input": 10,
+        "output": 20,
+        "cacheRead": 3,
+        "cacheWrite": 4,
+        "totalTokens": 37,
+        "cost": {
+            "input": 0.1,
+            "output": 0.2,
+            "cacheRead": 0.03,
+            "cacheWrite": 0.04,
+            "total": 0.37,
+        },
+    }
+    if optional:
+        usage.update({"cacheWrite1h": 2, "reasoning": 5})
+    return usage
+
+
+def _assistant_message(
+    text: str,
+    *,
+    stop_reason: str = "stop",
+    model: str = "resolved-model",
+    response_model: str | None = None,
+    response_id: str | None = None,
+    optional_usage: bool = False,
+) -> dict[str, object]:
+    message: dict[str, object] = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": text}],
+        "api": "pi-messages",
+        "provider": "provider",
+        "model": model,
+        "usage": _usage(optional=optional_usage),
+        "stopReason": stop_reason,
+    }
+    if response_model is not None:
+        message["responseModel"] = response_model
+    if response_id is not None:
+        message["responseId"] = response_id
+    return message
+
+
+def _jsonl(*events: dict[str, object]) -> str:
+    return "".join(json.dumps(event, separators=(",", ":")) + "\n" for event in events)
 
 
 class PiWorkerTests(unittest.TestCase):
@@ -52,7 +106,9 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
             {
                 "PI_WORKER_BIN": str(self.fake_pi),
                 "FAKE_PI_LOG": str(self.log_file),
-                "FAKE_PI_OUTPUT": "accepted output\n",
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message("accepted output")}
+                ),
                 "FAKE_PI_EXIT": "0",
                 "FAKE_PI_SLEEP": "0",
                 "FAKE_PI_STDERR": "",
@@ -65,6 +121,7 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
     def invoke(
         self,
         *extra: str,
+        output: Path | None = None,
         model: str = "provider/arbitrary-model",
         thinking: str = "max",
         env_updates: dict[str, str] | None = None,
@@ -72,6 +129,7 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
         env = self.base_env.copy()
         if env_updates:
             env.update(env_updates)
+        target = output or self.output
         command = [
             sys.executable,
             str(SCRIPT),
@@ -84,7 +142,7 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
             "--task-file",
             str(self.task_file),
             "--out",
-            str(self.output),
+            str(target),
             "--timeout",
             "2",
             *extra,
@@ -94,8 +152,9 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
     def read_log(self) -> dict[str, object]:
         return json.loads(self.log_file.read_text(encoding="utf-8"))
 
-    def read_metadata(self) -> dict[str, object]:
-        return json.loads(Path(f"{self.output}.meta.json").read_text(encoding="utf-8"))
+    def read_metadata(self, output: Path | None = None) -> dict[str, object]:
+        target = output or self.output
+        return json.loads(Path(f"{target}.meta.json").read_text(encoding="utf-8"))
 
     def test_dry_run_exposes_command_without_starting_pi(self) -> None:
         result = self.invoke("--dry-run", model="opencode-go/deepseek-v4-flash", thinking="max")
@@ -104,9 +163,12 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
         self.assertFalse(self.log_file.exists())
         self.assertFalse(self.output.exists())
         self.assertFalse(Path(f"{self.output}.meta.json").exists())
+        self.assertFalse(Path(f"{self.output}.lock").exists())
         command = shlex.split(result.stdout.strip())
         self.assertEqual(command[0], str(self.fake_pi))
         self.assertIn("-p", command)
+        self.assertIn("--mode", command)
+        self.assertEqual(command[command.index("--mode") + 1], "json")
         self.assertIn("--model", command)
         self.assertIn("opencode-go/deepseek-v4-flash", command)
         self.assertIn("--thinking", command)
@@ -121,6 +183,7 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
         self.assertEqual(invocation["cwd"], str(self.workdir.resolve()))
         self.assertEqual(command[command.index("--model") + 1], "vendor/model.without_local_allowlist")
         self.assertEqual(command[command.index("--thinking") + 1], "xhigh")
+        self.assertEqual(command[command.index("--mode") + 1], "json")
         self.assertIn("-p", command)
         self.assertIn("--no-tools", command)
         for flag in (
@@ -144,48 +207,407 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
         self.assertNotIn("--no-tools", command)
         self.assertEqual(command[command.index("--tools") + 1], "read,grep")
 
-    def test_success_publishes_output_and_metadata(self) -> None:
-        result = self.invoke(env_updates={"FAKE_PI_OUTPUT": "fresh result\n"})
+    def test_success_publishes_output_and_native_metadata(self) -> None:
+        result = self.invoke(
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {
+                        "type": "message_end",
+                        "message": _assistant_message(
+                            "fresh result",
+                            model="resolved-success-model",
+                            response_model="provider-native-model",
+                            response_id="response-1",
+                            optional_usage=True,
+                        ),
+                    }
+                )
+            }
+        )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "fresh result\n")
         metadata = self.read_metadata()
         self.assertEqual(metadata["status"], "success")
         self.assertTrue(metadata["output_published"])
+        self.assertEqual(metadata["model"], "provider/arbitrary-model")
+        self.assertEqual(metadata["thinking"], "max")
+        self.assertEqual(
+            metadata["response"],
+            {
+                "api": "pi-messages",
+                "provider": "provider",
+                "model": "resolved-success-model",
+                "responseModel": "provider-native-model",
+                "responseId": "response-1",
+                "stopReason": "stop",
+            },
+        )
+        self.assertEqual(metadata["usage"]["totalTokens"], 37)
+        self.assertEqual(metadata["usage"]["cacheWrite1h"], 2)
+        self.assertEqual(metadata["usage"]["reasoning"], 5)
         self.assertGreaterEqual(metadata["duration_ms"], 0)
+
+    def test_multiple_assistant_turns_use_last_message_end(self) -> None:
+        output = self.root / "last-turn.md"
+        result = self.invoke(
+            output=output,
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "session", "version": 1},
+                    {
+                        "type": "message_end",
+                        "message": _assistant_message("earlier", model="first-model"),
+                    },
+                    {"type": "message_end", "message": {"role": "toolResult", "content": []}},
+                    {"type": "turn_end", "turnIndex": 1},
+                    {
+                        "type": "message_end",
+                        "message": _assistant_message(
+                            "authoritative", model="last-model", response_id="last-response"
+                        ),
+                    },
+                )
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_text(encoding="utf-8"), "authoritative\n")
+        response = self.read_metadata(output)["response"]
+        self.assertEqual(response["model"], "last-model")
+        self.assertEqual(response["responseId"], "last-response")
+
+    def test_all_documented_stop_reasons_follow_text_mode_rules(self) -> None:
+        successful_reasons = ("pending", "stop", "length", "toolUse", "deferred")
+        for index, reason in enumerate(successful_reasons):
+            output = self.root / f"success-{index}.md"
+            result = self.invoke(
+                output=output,
+                env_updates={
+                    "FAKE_PI_OUTPUT": _jsonl(
+                        {"type": "message_end", "message": _assistant_message(reason, stop_reason=reason)}
+                    )
+                },
+            )
+            self.assertEqual(result.returncode, 0, f"{reason}: {result.stderr}")
+            self.assertEqual(output.read_text(encoding="utf-8"), f"{reason}\n")
+
+        for index, reason in enumerate(("error", "aborted")):
+            output = self.root / f"failure-{index}.md"
+            result = self.invoke(
+                output=output,
+                env_updates={
+                    "FAKE_PI_OUTPUT": _jsonl(
+                        {"type": "message_end", "message": _assistant_message(reason, stop_reason=reason)}
+                    )
+                },
+            )
+            self.assertNotEqual(result.returncode, 0, reason)
+            self.assertFalse(output.exists())
+            metadata = self.read_metadata(output)
+            self.assertEqual(metadata["status"], "assistant_error")
+            self.assertFalse(metadata["output_published"])
+            self.assertEqual(metadata["response"]["stopReason"], reason)
+
+    def test_optional_native_fields_stay_absent_when_pi_omits_them(self) -> None:
+        result = self.invoke()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        metadata = self.read_metadata()
+        self.assertNotIn("responseModel", metadata["response"])
+        self.assertNotIn("responseId", metadata["response"])
+        self.assertNotIn("cacheWrite1h", metadata["usage"])
+        self.assertNotIn("reasoning", metadata["usage"])
+
+    def test_exponent_overflow_usage_does_not_replace_existing_output(self) -> None:
+        self.output.write_text("accepted before overflow\n", encoding="utf-8")
+        message = _assistant_message("unaccepted overflow result")
+        event = json.dumps(
+            {"type": "message_end", "message": message}, separators=(",", ":")
+        ).replace('"input":10', '"input":1e999', 1)
+        self.assertIn('"input":1e999', event)
+
+        result = self.invoke(env_updates={"FAKE_PI_OUTPUT": f"{event}\n"})
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_EMPTY_OUTPUT)
+        self.assertEqual(
+            self.output.read_text(encoding="utf-8"),
+            "accepted before overflow\n",
+        )
+        metadata = self.read_metadata()
+        self.assertEqual(metadata["status"], "invalid_output")
+        self.assertFalse(metadata["output_published"])
+
+    def test_malformed_jsonl_and_terminal_events_fail_closed(self) -> None:
+        cases = (
+            "not json\n",
+            _jsonl({"type": "message_end", "message": {"role": "assistant"}}),
+            _jsonl({"type": "session", "version": 1}),
+        )
+        for index, fake_output in enumerate(cases):
+            output = self.root / f"malformed-{index}.md"
+            result = self.invoke(output=output, env_updates={"FAKE_PI_OUTPUT": fake_output})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+            metadata = self.read_metadata(output)
+            self.assertFalse(metadata["output_published"])
+            self.assertIn(metadata["status"], {"invalid_output", "empty_output"})
+
+    def test_reserved_output_paths_and_task_collision_are_rejected(self) -> None:
+        for suffix in (".meta.json", ".lock"):
+            result = self.invoke(output=self.root / f"reserved{suffix}")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("reserved suffix", result.stderr)
+
+        result = self.invoke(output=self.task_file)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("collides with the task file", result.stderr)
+
+    def test_lock_contention_is_non_blocking_and_does_not_start_pi(self) -> None:
+        lock_path = Path(f"{self.output}.lock")
+        ready = self.root / "lock-ready"
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import fcntl, pathlib, sys, time; "
+                    "lock = open(sys.argv[1], 'a+b'); "
+                    "fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB); "
+                    "pathlib.Path(sys.argv[2]).write_text('ready'); time.sleep(5)"
+                ),
+                str(lock_path),
+                str(ready),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(100):
+                if ready.exists():
+                    break
+                time.sleep(0.01)
+            self.assertTrue(ready.exists())
+            result = self.invoke()
+        finally:
+            holder.terminate()
+            holder.wait(timeout=2)
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_LOCK_CONTENTION)
+        self.assertEqual(result.stderr.strip(), "pi-worker: output path locked by another run")
+        self.assertFalse(self.log_file.exists())
+        self.assertFalse(self.output.exists())
 
     def test_metadata_failure_preserves_existing_output(self) -> None:
         self.output.write_text("accepted before metadata failure\n", encoding="utf-8")
         Path(f"{self.output}.meta.json").mkdir()
 
-        result = self.invoke(env_updates={"FAKE_PI_OUTPUT": "unaccepted fresh result\n"})
+        result = self.invoke(
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message("unaccepted fresh result")}
+                )
+            }
+        )
 
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_METADATA_ERROR)
         self.assertEqual(
             self.output.read_text(encoding="utf-8"),
             "accepted before metadata failure\n",
         )
         self.assertIn("could not write metadata", result.stderr)
 
+    def test_output_failure_keeps_metadata_false(self) -> None:
+        output = self.root / "output-directory"
+        output.mkdir()
+
+        result = self.invoke(output=output)
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_PUBLISH_ERROR)
+        metadata = self.read_metadata(output)
+        self.assertEqual(metadata["status"], "publish_error")
+        self.assertFalse(metadata["output_published"])
+
+    def test_final_metadata_failure_keeps_accepted_output_and_false_metadata(self) -> None:
+        metadata_path = Path(f"{self.output.resolve()}.meta.json")
+        real_atomic_write = run_pi_worker._atomic_write
+        metadata_attempts = [0]
+        publication_states: list[bool | None] = []
+
+        def fail_final_metadata(path: Path, content: bytes) -> None:
+            if path == metadata_path:
+                metadata_attempts[0] += 1
+                publication_states.append(json.loads(content)["output_published"])
+                if metadata_attempts[0] == 2:
+                    raise OSError("simulated final metadata failure")
+            else:
+                publication_states.append(None)
+            real_atomic_write(path, content)
+
+        args = argparse.Namespace(
+            model="provider/arbitrary-model",
+            thinking="max",
+            tools=None,
+            timeout=2.0,
+        )
+        with mock.patch.dict(os.environ, self.base_env, clear=False):
+            with mock.patch.object(run_pi_worker, "_atomic_write", side_effect=fail_final_metadata):
+                result, metadata, _ = run_pi_worker._run(
+                    args,
+                    self.workdir.resolve(),
+                    self.task_file.resolve(),
+                    self.output.resolve(),
+                )
+
+        self.assertEqual(result, run_pi_worker.EXIT_METADATA_ERROR)
+        self.assertEqual(metadata["status"], "metadata_error")
+        self.assertFalse(metadata["output_published"])
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "accepted output\n")
+        self.assertEqual(publication_states, [False, None, True, False])
+        actual_metadata = self.read_metadata()
+        self.assertEqual(actual_metadata["status"], "metadata_error")
+        self.assertFalse(actual_metadata["output_published"])
+
     def test_empty_output_does_not_replace_existing_output(self) -> None:
         self.output.write_text("accepted before empty run\n", encoding="utf-8")
 
-        result = self.invoke(env_updates={"FAKE_PI_OUTPUT": " \n\t"})
+        result = self.invoke(
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message(" \n\t")}
+                )
+            }
+        )
 
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_EMPTY_OUTPUT)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "accepted before empty run\n")
         metadata = self.read_metadata()
         self.assertEqual(metadata["status"], "empty_output")
         self.assertFalse(metadata["output_published"])
 
+    def test_operation_detector_boundary_and_fence_matrix(self) -> None:
+        cases: list[tuple[str, str, bool]] = [
+            ("inline marker prose", "The <file-ops> marker is explanatory prose.", False),
+            ("blockquoted marker prose", "> <file-ops> is quoted prose.", False),
+            ("inline read file prose", "See <read_file path=\"example.md\" /> in the guide.", False),
+            ("wrapper name extension", "<file-ops-extra>", False),
+            ("read file name extension", "<read_file_backup />", False),
+            ("closing wrapper tag", "</file-ops>", False),
+            ("bare read file tag", "<read_file/>", True),
+            ("spaced read file tag", "<read_file />", True),
+            ("attributed read file tag", "<read_file path=\"AGENTS.md\" />", True),
+            ("multiline read file tag", "<read_file\n  path=\"AGENTS.md\"\n/>", True),
+            ("unterminated read file tag", "<read_file path=\"AGENTS.md\"", True),
+            ("tab-indented operation", "\t\t<read_file />", True),
+            ("backtick fence", "```\n<file-ops>\n<read_file />\n```", False),
+            (
+                "three-space tilde fence with longer close",
+                "   ~~~markdown\n   <read_file />\n   ~~~~",
+                False,
+            ),
+            ("shorter close remains content", "````\n```\n<read_file />\n````", False),
+            ("opposite close remains content", "~~~\n```\n<read_file />\n~~~", False),
+            ("content-bearing close remains content", "```\n```info\n<read_file />\n```", False),
+            ("four-space pseudo-fence", "    ```\n<read_file />", True),
+            ("unclosed fence fails closed", "```\nplain prose", True),
+        ]
+        for indentation in range(5):
+            cases.append(
+                (
+                    f"wrapper indentation {indentation}",
+                    f"{' ' * indentation}<file-ops>",
+                    True,
+                )
+            )
+
+        for name, text, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(run_pi_worker._has_unresolved_operation_intent(text), expected)
+
+    def test_marker_prose_remains_publishable(self) -> None:
+        report = "The <file-ops> marker appears in prose.\n> <file-ops> is quoted prose."
+
+        result = self.invoke(
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message(report)}
+                )
+            }
+        )
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_SUCCESS, result.stderr)
+        self.assertEqual(self.output.read_text(encoding="utf-8"), f"{report}\n")
+
+    def test_unresolved_tool_intent_does_not_publish(self) -> None:
+        self.output.write_text("accepted before tool intent\n", encoding="utf-8")
+        tool_intent = "<file-ops>\n<read_file path=\"AGENTS.md\" />\n</file-ops>"
+
+        result = self.invoke(
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message(tool_intent)}
+                )
+            }
+        )
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_EMPTY_OUTPUT)
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "accepted before tool intent\n")
+        metadata = self.read_metadata()
+        self.assertEqual(metadata["status"], "invalid_output")
+        self.assertEqual(metadata["error"], "Pi returned unresolved operation intent")
+        self.assertFalse(metadata["output_published"])
+
+    def test_direct_unresolved_operation_tags_do_not_publish(self) -> None:
+        output = self.root / "direct-tool-intent.md"
+        output.write_text("accepted before direct tool intent\n", encoding="utf-8")
+        tool_intent = (
+            "Let me start by reading the current policy.\n\n"
+            "<read_file path=\"AGENTS.md\" />\n"
+            "<read_file path=\"AGENTS.proposed.md\" />"
+        )
+
+        result = self.invoke(
+            output=output,
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message(tool_intent)}
+                )
+            },
+        )
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_EMPTY_OUTPUT)
+        self.assertEqual(output.read_text(encoding="utf-8"), "accepted before direct tool intent\n")
+        metadata = self.read_metadata(output)
+        self.assertEqual(metadata["status"], "invalid_output")
+        self.assertEqual(metadata["error"], "Pi returned unresolved operation intent")
+        self.assertFalse(metadata["output_published"])
+
+    def test_ordinary_xml_and_fenced_code_remain_publishable(self) -> None:
+        report = (
+            "Findings include this XML note: <note>ordinary content</note>.\n\n"
+            "```xml\n"
+            "<read_file path=\"example.md\" />\n"
+            "```"
+        )
+        result = self.invoke(
+            env_updates={
+                "FAKE_PI_OUTPUT": _jsonl(
+                    {"type": "message_end", "message": _assistant_message(report)}
+                )
+            }
+        )
+
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_SUCCESS, result.stderr)
+        self.assertEqual(self.output.read_text(encoding="utf-8"), f"{report}\n")
+
     def test_nonzero_exit_does_not_replace_existing_output(self) -> None:
         self.output.write_text("accepted before failed run\n", encoding="utf-8")
 
         result = self.invoke(
-            env_updates={"FAKE_PI_EXIT": "17", "FAKE_PI_OUTPUT": "unaccepted output\n"}
+            env_updates={"FAKE_PI_EXIT": "17", "FAKE_PI_OUTPUT": self.base_env["FAKE_PI_OUTPUT"]}
         )
 
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_NONZERO)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "accepted before failed run\n")
         metadata = self.read_metadata()
         self.assertEqual(metadata["status"], "nonzero_exit")
@@ -201,7 +623,7 @@ sys.exit(int(os.environ.get("FAKE_PI_EXIT", "0")))
             env_updates={"FAKE_PI_SLEEP": "1"},
         )
 
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, run_pi_worker.EXIT_TIMEOUT)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "accepted before timeout\n")
         metadata = self.read_metadata()
         self.assertEqual(metadata["status"], "timeout")

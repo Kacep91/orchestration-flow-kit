@@ -1,4 +1,4 @@
 interface:
   display_name: "Technical Pre-Mortem"
   short_description: "Packet-first risk review before final planning"
-  default_prompt: "Use $technical-premortem to review this short design packet before finalizing the implementation plan and return PASS, REVISE, or BLOCK."
+  default_prompt: "Use $technical-premortem to review the prepared design packet, return one schema-valid ofk.review-lane-result.v1 JSON object, and never rediscover the repository."

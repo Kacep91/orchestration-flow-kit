@@ -1,0 +1,31 @@
+{
+  "agents": {
+    "default": [
+      "browser-tester",
+      "code-reviewer",
+      "docs-reader",
+      "docs-updater",
+      "explorer",
+      "luna-fast-worker",
+      "luna-worker",
+      "premortem-reviewer",
+      "simple-code-reviewer"
+    ],
+    "compat": []
+  },
+  "skills": {
+    "default": [
+      "code-reviewer",
+      "handoff",
+      "pi-worker",
+      "playwriter",
+      "systematic-debugging",
+      "technical-premortem",
+      "writing-plans"
+    ],
+    "extras": [
+      "ponytail",
+      "ponytail-review"
+    ]
+  }
+}

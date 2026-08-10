@@ -15,7 +15,7 @@ flowchart LR
     B --> C["Integration"]
     C --> M{"Выбрать один режим review"}
     M -->|"Skip mechanical"| DONE["Готово"]
-    M -->|"Simple / Ordinary / Strong"| P["Собрать один review packet"]
+    M -->|"Weak / Medium / Strong"| P["Собрать один review packet"]
     P --> R["Read-only reviewer\nточный diff + bounded context"]
     R --> V{"Verdict"}
     V -->|"APPROVED"| DONE
@@ -78,13 +78,38 @@ plan, успешные transcripts команд, несвязанная исто
 | Режим | Когда применяется | Маршрут review |
 | --- | --- | --- |
 | **Skip mechanical** | Formatting, whitespace, comments или эквивалентное изменение без runtime, control-flow и contract impact; проверки прошли. | Reviewer не вызывается. |
-| **Simple** | Локальное изменение с низким риском. | Один read-only reviewer Sol Low. |
-| **Ordinary** | Обычное изменение поведения или контракта; режим по умолчанию. | Один read-only reviewer Sol High. |
-| **Strong** | Высокий риск или явно независимая проверка. | Sol High и одна lane Kimi K3 Max на том же packet. |
+| **Weak / Simple** | Локальное изменение с низким риском. | Отдельный dispatch `simple-code-reviewer` на Sol Low, не более одного раза после integration. |
+| **Medium / Ordinary** | Обычное изменение поведения или контракта; режим по умолчанию. | Sol High и DeepSeek V4 Pro Max через Pi. |
+| **Strong** | Высокий риск или явно независимая проверка. | Sol High, DeepSeek V4 Pro Max и GLM 5.2 Max через Pi. |
 
-Режимы взаимоисключающие. Strong review ограничен одной dispatch в сессии;
-ошибка транспорта фиксируется как degraded evidence и не превращается в
-автоматический retry или молчаливую замену модели.
+Режимы взаимоисключающие. Weak/simple не использует external lane.
+Medium/ordinary и Strong используют одну dispatch group, а Strong запускается
+не более одного раза за сессию. External lanes — read-only вызовы через Pi с
+thinking `max`, одним полным packet и без OMP. Ошибки quota или транспорта
+фиксируются как incomplete или degraded evidence, а не превращаются в retry
+или молчаливую замену провайдера.
+
+## Quota routing
+
+Перед любой external lane orchestrator запускает
+`python3 skills/pi-worker/scripts/check_review_usage.py` без model request.
+Маршрут выбирается один раз для всей dispatch group:
+
+| Маршрут | Medium / Ordinary | Strong | Результат |
+| --- | --- | --- | --- |
+| `opencode-go` | `opencode-go/deepseek-v4-pro` | `opencode-go/deepseek-v4-pro` и `opencode-go/glm-5.2` | Full, если все обязательные reports полны. |
+| `deepseek` | `deepseek/deepseek-v4-pro` | `deepseek/deepseek-v4-pro`; GLM не запускается | Для Strong: `Degraded: yes`. |
+| `none` | External lane не запускается | External lane не запускается | Incomplete; review нельзя считать завершённым. |
+
+OpenCode Go используется только если rolling, weekly и monthly windows
+присутствуют и ни одна не достигла 100%. Direct DeepSeek — fallback только при
+подтверждённом положительном балансе. Strong output всегда явно содержит
+`Degraded: yes` или `Degraded: no`; отсутствующий, ошибочный или неполный
+external evidence нельзя представить как full-strength `PASS`. Strong attempt
+без маршрута получает `Degraded: yes` и `BLOCKED`, а не считается завершённым.
+
+Weak review остаётся на Sol Low: доступны только два исторических вызова Sol
+Low, и этого недостаточно для повышения default до Medium.
 
 ## Что возвращает reviewer
 
@@ -104,22 +129,19 @@ tag: `delete`, `stdlib`, `native`, `yagni` или `shrink`. Эта провер�
 `ponytail-review`. Packet сохраняет существующую topology разделов; review
 остаётся read-only, exact-target, findings-first и вне broad security analysis.
 
-Каждый активный finding имеет стабильный ID и содержит:
+Каждая lane возвращает ровно один JSON-объект с идентификатором
+`ofk.review-lane-result.v1`. Канонические [schema](../skills/code-reviewer/references/review-lane-result.v1.schema.json)
+и [validator](../skills/code-reviewer/scripts/validate_review_lane_result.py)
+задают поля и детерминированно проверяют identity packet, совместимость
+lane/mode, порядок findings, согласованность verdict и полноту группы.
+Структурное принятие не доказывает механически истинность рассуждений
+reviewer. Markdown fences и ответы только прозой отклоняются.
 
-```md
-### CR-001
-- Severity: BLOCKER | HIGH | MEDIUM | LOW
-- Location: `path/to/file:line`
-- Risk: Конкретный сбой, exposure или стоимость.
-- Causality: Как target вызвал или усилил проблему.
-- Evidence: Доказательство из packet или одна разрешённая проверка.
-- First fix: Наименьшее правдоподобное исправление.
-```
-
-Отчёт заканчивается ровно одним verdict: `APPROVED`, `NEEDS_CHANGES` или
-`BLOCKED`. После remediation тот же packet обновляется свежим diff,
-затронутыми разделами validation и записью в `Update Log`. Второй packet для
-того же review не создаётся.
+Для code review verdict бывает `APPROVED`, `NEEDS_CHANGES` или `BLOCKED`;
+findings остаются привязанными к target и отсортированными по severity. После
+remediation тот же packet обновляется свежим diff, затронутыми разделами
+validation и записью в `Update Log`. Второй packet для того же review не
+создаётся.
 
 Packet — task-local evidence исполнения, а не исходный код продукта. В GitHub
 публикуется этот контракт review, а не отдельные review packets.

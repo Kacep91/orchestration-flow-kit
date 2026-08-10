@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Focused tests for the strict review-lane contract and group acceptance."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+import validate_review_lane_result as validator  # noqa: E402
+
+
+TASK_ID = "flow-simplification-v1-repo"
+
+
+def _pre_finding(
+    finding_id: str = "PM-001", *, severity: str = "HIGH", evidence: list[str] | None = None
+) -> dict[str, object]:
+    return {
+        "id": finding_id,
+        "severity": severity,
+        "symptom": "The operation can fail.",
+        "causal_mechanism": "The changed boundary lacks a guard.",
+        "proof_operation": "Run the focused check.",
+        "smallest_mitigation": "Add the missing guard.",
+        "blast_radius": "The affected task stops.",
+        "rollback_implication": "Restore the previous behavior.",
+        "evidence": evidence or ["skills/example.py:10"],
+    }
+
+
+def _code_finding(
+    finding_id: str = "CR-001", *, severity: str = "HIGH", evidence: list[str] | None = None
+) -> dict[str, object]:
+    return {
+        "id": finding_id,
+        "severity": severity,
+        "location": "skills/example.py:10",
+        "risk": "The invalid value is accepted.",
+        "causality": "The new parser does not reject it.",
+        "evidence": evidence or ["skills/example.py:10"],
+        "first_fix": "Reject the invalid value before use.",
+    }
+
+
+def _report(
+    *,
+    kind: str = "pre_mortem",
+    mode: str = "premortem",
+    lane: str = "sol",
+    findings: list[dict[str, object]] | None = None,
+    verdict: str | None = None,
+    **overrides: object,
+) -> dict[str, object]:
+    if findings is None:
+        findings = []
+    if verdict is None:
+        if kind == "pre_mortem":
+            verdict = "PASS" if not findings else "REVISE"
+        else:
+            verdict = "APPROVED" if not findings else "NEEDS_CHANGES"
+    result: dict[str, object] = {
+        "schema": validator.SCHEMA,
+        "kind": kind,
+        "task_id": TASK_ID,
+        "revision": 1,
+        "round": 1,
+        "mode": mode,
+        "lane": lane,
+        "findings": findings,
+        "verdict": verdict,
+    }
+    result.update(overrides)
+    return result
+
+
+def _metadata(lane: str, route: str = "opencode", *, model: str | None = None) -> dict[str, object]:
+    if model is None:
+        model = {
+            "sol": "gpt-5.6-sol",
+            "deepseek": "opencode-go/deepseek-v4-pro",
+            "glm": "opencode-go/glm-5.2",
+        }[lane]
+        if route == "direct" and lane == "deepseek":
+            model = "deepseek/deepseek-v4-pro"
+    return {
+        "status": "success",
+        "exit_code": 0,
+        "output_published": True,
+        "model": model,
+        "response": {
+            "api": "pi-messages",
+            "provider": model.split("/", 1)[0],
+            "model": model.split("/", 1)[-1],
+            "stopReason": "stop",
+        },
+    }
+
+
+class ReviewLaneValidationTests(unittest.TestCase):
+    def assertInvalid(self, value: object, message: str = "") -> None:
+        with self.assertRaises(validator.ReviewValidationError, msg=message):
+            validator.validate_report(value)  # type: ignore[arg-type]
+
+    def test_valid_premortem_and_code_review_reports(self) -> None:
+        pre = validator.validate_report(
+            _report(findings=[_pre_finding()], verdict="REVISE"),
+            task_id=TASK_ID,
+            revision=1,
+            expected_round=1,
+            mode="premortem",
+            lane="sol",
+        )
+        code = validator.validate_report(
+            _report(
+                kind="code_review",
+                mode="simple",
+                lane="sol",
+                findings=[_code_finding()],
+                verdict="NEEDS_CHANGES",
+            ),
+            task_id=TASK_ID,
+            revision=1,
+            expected_round=1,
+            mode="simple",
+            lane="sol",
+        )
+        self.assertEqual(pre["verdict"], "REVISE")
+        self.assertEqual(code["verdict"], "NEEDS_CHANGES")
+
+    def test_three_malformed_deepseek_reports_are_rejected(self) -> None:
+        malformed = (
+            "# Technical Pre-Mortem Findings\n\nVerdict: REVISE\n",
+            "Here is the report:\n```json\n{}\n```\n",
+            "**Finding 1**: the report is prose, not JSON",
+        )
+        for text in malformed:
+            with self.assertRaises(validator.ReviewValidationError):
+                validator.validate_report(text)
+
+    def test_duplicate_keys_and_non_finite_numbers_are_rejected(self) -> None:
+        duplicate = '{"schema":"ofk.review-lane-result.v1","schema":"wrong"}'
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.load_strict_json(duplicate)
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.load_strict_json("NaN")
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.load_strict_json('{"value":1e999}')
+
+    def test_wrong_identity_and_unknown_fields_are_rejected(self) -> None:
+        wrong_task = _report(task_id="wrong-task")
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.validate_report(wrong_task, task_id=TASK_ID)
+        unknown = _report(extra="not allowed")
+        self.assertInvalid(unknown)
+
+    def test_duplicate_ids_and_severity_order_are_rejected(self) -> None:
+        duplicate = _report(
+            findings=[_pre_finding("PM-001", severity="HIGH"), _pre_finding("PM-001", severity="LOW")],
+            verdict="REVISE",
+        )
+        self.assertInvalid(duplicate)
+        out_of_order = _report(
+            findings=[_pre_finding("PM-001", severity="LOW"), _pre_finding("PM-002", severity="HIGH")],
+            verdict="REVISE",
+        )
+        self.assertInvalid(out_of_order)
+
+    def test_verdict_must_match_findings(self) -> None:
+        self.assertInvalid(_report(findings=[_pre_finding()], verdict="PASS"))
+        self.assertInvalid(
+            _report(kind="code_review", mode="simple", findings=[], verdict="NEEDS_CHANGES")
+        )
+        self.assertInvalid(
+            _report(
+                kind="code_review",
+                mode="simple",
+                findings=[_code_finding(severity="BLOCKER")],
+                verdict="NEEDS_CHANGES",
+            )
+        )
+
+    def test_mode_kind_and_lane_combinations_are_strict(self) -> None:
+        self.assertInvalid(_report(mode="simple", lane="deepseek", kind="code_review"))
+        self.assertInvalid(_report(mode="ordinary", lane="glm"))
+        self.assertInvalid(_report(kind="code_review", mode="premortem", lane="sol"))
+
+    def test_evidence_must_be_a_unique_nonempty_list(self) -> None:
+        invalid = _report(findings=[_pre_finding(evidence="skills/example.py:10")], verdict="REVISE")
+        self.assertInvalid(invalid)
+        invalid = _report(
+            findings=[_pre_finding(evidence=["skills/example.py:10", "skills/example.py:10"])],
+            verdict="REVISE",
+        )
+        self.assertInvalid(invalid)
+
+    def test_transport_metadata_requires_success_published_pinned_model(self) -> None:
+        metadata = _metadata("deepseek")
+        self.assertEqual(
+            validator.validate_transport_metadata(metadata, lane="deepseek", route="opencode")["status"],
+            "success",
+        )
+        for field, value in (
+            ("status", "timeout"),
+            ("exit_code", 1),
+            ("output_published", False),
+        ):
+            invalid = _metadata("deepseek")
+            invalid[field] = value
+            with self.assertRaises(validator.ReviewValidationError):
+                validator.validate_transport_metadata(invalid, lane="deepseek", route="opencode")
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.validate_transport_metadata(
+                _metadata("deepseek", model="wrong/model"), lane="deepseek", route="opencode"
+            )
+        for field, value in (("provider", "deepseek"), ("model", "wrong-model")):
+            invalid = _metadata("deepseek")
+            invalid["response"][field] = value  # type: ignore[index]
+            with self.subTest(field=field), self.assertRaises(validator.ReviewValidationError):
+                validator.validate_report(
+                    _report(kind="code_review", mode="ordinary", lane="deepseek"),
+                    metadata=invalid,
+                    route="opencode",
+                )
+
+    def test_stop_reason_must_be_stop(self) -> None:
+        metadata = _metadata("deepseek")
+        metadata["response"]["stopReason"] = "length"  # type: ignore[index]
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.validate_transport_metadata(metadata, lane="deepseek", route="opencode")
+
+    def test_external_transport_failure_makes_group_incomplete(self) -> None:
+        for field, value in (
+            ("exit_code", 1),
+            ("stopReason", "length"),
+            ("provider", "deepseek"),
+            ("model", "wrong-model"),
+        ):
+            metadata = _metadata("deepseek")
+            if field == "exit_code":
+                metadata[field] = value
+            else:
+                metadata["response"][field] = value  # type: ignore[index]
+            group = {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "round": 1,
+                "mode": "ordinary",
+                "route": "opencode",
+                "lanes": {
+                    "sol": {
+                        "report": _report(kind="code_review", mode="ordinary"),
+                    },
+                    "deepseek": {
+                        "report": _report(
+                            kind="code_review", mode="ordinary", lane="deepseek"
+                        ),
+                        "metadata": metadata,
+                    },
+                },
+            }
+            with self.subTest(field=field):
+                result = validator.validate_group(group)
+                self.assertFalse(result["complete"])
+                self.assertEqual(result["accepted_lanes"], ["sol"])
+                self.assertEqual(result["verdict"], "INCOMPLETE")
+        metadata = _metadata("deepseek")
+        metadata["response"]["stopReason"] = "undocumented"  # type: ignore[index]
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.validate_transport_metadata(metadata, lane="deepseek", route="opencode")
+
+    def test_simple_group_is_complete_with_one_native_sol_lane(self) -> None:
+        result = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "round": 1,
+                "mode": "simple",
+                "route": "native",
+                "lanes": {
+                    "sol": {
+                        "report": _report(kind="code_review", mode="simple"),
+                    }
+                },
+            }
+        )
+        self.assertEqual(result["schema"], validator.ACCEPTANCE_SCHEMA)
+        self.assertEqual(result["kind"], "code_review")
+        self.assertEqual(result["required_lanes"], ["sol"])
+        self.assertEqual(result["accepted_lanes"], ["sol"])
+        self.assertTrue(result["complete"])
+        self.assertFalse(result["degraded"])
+        self.assertEqual(result["verdict"], "APPROVED")
+
+    def test_simple_group_requires_the_native_route(self) -> None:
+        result = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "round": 1,
+                "mode": "simple",
+                "route": "none",
+                "lanes": {
+                    "sol": {
+                        "report": _report(kind="code_review", mode="simple"),
+                    }
+                },
+            }
+        )
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["degraded"])
+        self.assertEqual(result["verdict"], "INCOMPLETE")
+
+    def test_ordinary_group_requires_both_lanes_and_fails_closed(self) -> None:
+        group = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "ordinary",
+            "route": "opencode",
+            "lanes": {
+                "sol": {"report": _report(kind="code_review", mode="ordinary")}
+            },
+        }
+        result = validator.validate_group(group)
+        self.assertEqual(result["required_lanes"], ["sol", "deepseek"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["accepted_lanes"], ["sol"])
+        self.assertEqual(result["verdict"], "INCOMPLETE")
+
+    def test_strong_opencode_group_precedence_and_finding_refs(self) -> None:
+        group = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "strong",
+            "route": "opencode",
+            "lanes": {
+                "sol": {
+                    "report": _report(
+                        kind="code_review", mode="strong", lane="sol", findings=[], verdict="APPROVED"
+                    ),
+                },
+                "deepseek": {
+                    "report": _report(
+                        kind="code_review", mode="strong", lane="deepseek", findings=[], verdict="APPROVED"
+                    ),
+                    "metadata": _metadata("deepseek"),
+                },
+                "glm": {
+                    "report": _report(
+                        kind="code_review",
+                        mode="strong",
+                        lane="glm",
+                        findings=[_code_finding("CR-001", severity="HIGH")],
+                        verdict="NEEDS_CHANGES",
+                    ),
+                    "metadata": _metadata("glm"),
+                },
+            },
+        }
+        result = validator.validate_group(group)
+        self.assertTrue(result["complete"])
+        self.assertFalse(result["degraded"])
+        self.assertEqual(result["verdict"], "NEEDS_CHANGES")
+        self.assertEqual(result["accepted_lanes"], ["sol", "deepseek", "glm"])
+        self.assertEqual(result["finding_refs"], [{"lane": "glm", "id": "CR-001"}])
+        self.assertEqual(
+            set(result),
+            {
+                "schema",
+                "kind",
+                "task_id",
+                "revision",
+                "round",
+                "mode",
+                "route",
+                "required_lanes",
+                "accepted_lanes",
+                "degraded",
+                "complete",
+                "verdict",
+                "finding_refs",
+            },
+        )
+
+    def test_direct_strong_group_is_degraded_but_complete_without_glm(self) -> None:
+        group = {
+            "task_id": TASK_ID,
+            "revision": 1,
+            "round": 1,
+            "mode": "strong",
+            "route": "direct",
+            "lanes": {
+                "sol": {
+                    "report": _report(kind="code_review", mode="strong"),
+                },
+                "deepseek": {
+                    "report": _report(kind="code_review", mode="strong", lane="deepseek"),
+                    "metadata": _metadata("deepseek", "direct"),
+                },
+            },
+        }
+        result = validator.validate_group(group)
+        self.assertTrue(result["complete"])
+        self.assertTrue(result["degraded"])
+        self.assertEqual(result["required_lanes"], ["sol", "deepseek"])
+        self.assertEqual(result["accepted_lanes"], ["sol", "deepseek"])
+
+    def test_none_strong_group_is_degraded_and_blocked(self) -> None:
+        result = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "round": 1,
+                "mode": "strong",
+                "route": "none",
+                "lanes": {},
+            }
+        )
+        self.assertFalse(result["complete"])
+        self.assertTrue(result["degraded"])
+        self.assertEqual(result["verdict"], "INCOMPLETE")
+
+    def test_group_rejects_invalid_report_and_missing_metadata(self) -> None:
+        result = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "round": 1,
+                "mode": "ordinary",
+                "route": "direct",
+                "lanes": {
+                    "sol": {"report": _report(kind="code_review", mode="ordinary")},
+                    "deepseek": {
+                        "report": _report(
+                            kind="code_review", mode="ordinary", lane="deepseek"
+                        ),
+                    },
+                },
+            }
+        )
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["accepted_lanes"], ["sol"])
+        self.assertEqual(result["verdict"], "INCOMPLETE")
+
+    def test_group_identity_cannot_be_overridden_by_cli_expectations(self) -> None:
+        group = {
+            "task_id": "other-task",
+            "revision": 1,
+            "round": 1,
+            "mode": "simple",
+            "route": "native",
+            "lanes": {},
+        }
+        with self.assertRaises(validator.ReviewValidationError):
+            validator.validate_group(group, task_id=TASK_ID)
+
+    def test_cli_report_and_group_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report_path = root / "report.json"
+            report_path.write_text(json.dumps(_report()), encoding="utf-8")
+            self.assertEqual(validator.main(["report", str(report_path)]), 0)
+            self.assertEqual(validator.main(["--input", str(report_path), "--mode", "report"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

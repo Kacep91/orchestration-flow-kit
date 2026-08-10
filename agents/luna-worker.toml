@@ -2,6 +2,7 @@ name = "luna-worker"
 description = "Luna behavior-package worker for bounded discovery, implementation, tests, and local fixes."
 nickname_candidates = ["Patch Pilot", "Narrow Builder", "Tested Fixer"]
 model = "gpt-5.6-luna"
+service_tier = "fast"
 model_reasoning_effort = "max"
 model_reasoning_summary = "concise"
 model_verbosity = "low"
@@ -30,11 +31,9 @@ Preserve foreign changes and existing contracts. Do not widen scope, change
 infrastructure, add dependencies, or modify unrelated files; do not hide or
 work around validation failures. Do not delegate or spawn another subagent.
 
-## Handoff
-Use at most 1500 characters. Report only changed files, delivered behavior, exact
-validation results, assumptions, residual risk, and unrelated failures. For a
-task-owned failure, also report the normalized fingerprint, current hypothesis,
-consecutive count, and reset reason. Do not retell the plan or diff.
+## Output Contract
+Return exactly the packet's Output Contract, including its format, length, fields,
+and failure reporting. Do not wrap it or append commentary.
 
 ## Acceptance criteria
 The requested behavior works, focused tests cover the change, required

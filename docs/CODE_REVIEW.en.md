@@ -15,7 +15,7 @@ flowchart LR
     B --> C["Integration"]
     C --> M{"Select one review mode"}
     M -->|"Skip mechanical"| DONE["Done"]
-    M -->|"Simple / Ordinary / Strong"| P["Build one review packet"]
+    M -->|"Weak / Medium / Strong"| P["Build one review packet"]
     P --> R["Read-only reviewer\nexact diff + bounded context"]
     R --> V{"Verdict"}
     V -->|"APPROVED"| DONE
@@ -80,13 +80,37 @@ Exactly one mode is selected before dispatch:
 | Mode | When it is used | Review route |
 | --- | --- | --- |
 | **Skip mechanical** | Formatting, whitespace, comments, or an equivalent change with no runtime, control-flow, or contract impact; checks pass. | No reviewer. |
-| **Simple** | Low-risk, localized behavior. | One read-only Sol Low reviewer. |
-| **Ordinary** | Normal behavior or contract change; the default. | One read-only Sol High reviewer. |
-| **Strong** | High-risk work or an explicitly independent check. | Sol High plus one Kimi K3 Max lane over the same packet. |
+| **Weak / Simple** | Low-risk, localized behavior. | One separate `simple-code-reviewer` dispatch on Sol Low, at most once after integration. |
+| **Medium / Ordinary** | Normal behavior or contract change; the default. | Sol High plus DeepSeek V4 Pro Max through Pi. |
+| **Strong** | High-risk work or an explicitly independent check. | Sol High plus DeepSeek V4 Pro Max and GLM 5.2 Max through Pi. |
 
-Modes are mutually exclusive. Strong review is one session-bounded dispatch; a
-transport failure is reported as degraded evidence rather than retried or
-silently replaced.
+Modes are mutually exclusive. Weak/simple has no external lane. Medium/ordinary
+and strong use one dispatch group, and strong runs at most once per session.
+External lanes are read-only Pi calls with thinking `max`, one complete packet,
+and no OMP. Transport or quota failures are reported as incomplete or degraded
+evidence rather than retried or silently replaced.
+
+## Quota routing
+
+Before any external lane, the orchestrator runs
+`python3 skills/pi-worker/scripts/check_review_usage.py` without making a model
+request. The route is selected once for the group:
+
+| Route | Medium / Ordinary | Strong | Result |
+| --- | --- | --- | --- |
+| `opencode-go` | `opencode-go/deepseek-v4-pro` | `opencode-go/deepseek-v4-pro` and `opencode-go/glm-5.2` | Full when every required report is complete. |
+| `deepseek` | `deepseek/deepseek-v4-pro` | `deepseek/deepseek-v4-pro`; GLM is omitted | Strong is `Degraded: yes`. |
+| `none` | No external lane | No external lane | Incomplete; do not report a completed review. |
+
+OpenCode Go is usable only when rolling, weekly, and monthly windows are present
+and below 100%. Direct DeepSeek is a fallback only when a positive balance is
+confirmed. Strong output always visibly includes `Degraded: yes` or
+`Degraded: no`; missing, failed, or incomplete external evidence cannot be
+presented as full-strength `PASS`. A no-route Strong attempt is `Degraded: yes`
+with `BLOCKED`, not a completed review.
+
+Weak review remains Sol Low because only two historical Sol Low calls were
+available; that sample does not justify promoting the default to Medium.
 
 ## What the reviewer returns
 
@@ -105,22 +129,18 @@ is part of the selected review, not a separate mode or a `ponytail-review`
 companion. The packet keeps its existing section topology; the review remains
 read-only, exact-target, findings-first, and outside broad security analysis.
 
-Each active finding has a stable ID and includes:
+Each lane returns exactly one JSON object identified as
+`ofk.review-lane-result.v1`. The canonical [schema](../skills/code-reviewer/references/review-lane-result.v1.schema.json)
+and [validator](../skills/code-reviewer/scripts/validate_review_lane_result.py)
+define the fields and deterministically enforce packet identity, lane/mode
+compatibility, finding order, verdict consistency, and complete-group
+acceptance. Structural acceptance does not mechanically prove the truth of a
+reviewer's reasoning. Markdown fences and prose-only results are rejected.
 
-```md
-### CR-001
-- Severity: BLOCKER | HIGH | MEDIUM | LOW
-- Location: `path/to/file:line`
-- Risk: Concrete failure, exposure, or cost.
-- Causality: How the target introduced or worsened it.
-- Evidence: Packet evidence or the one authorized check.
-- First fix: Smallest credible remediation.
-```
-
-The report ends with exactly one verdict: `APPROVED`, `NEEDS_CHANGES`, or
-`BLOCKED`. After remediation, the same packet is updated with the fresh diff,
-affected validation sections, and an entry in `Update Log`. A second packet is
-not created for the same review.
+The code-review verdict is `APPROVED`, `NEEDS_CHANGES`, or `BLOCKED`; findings
+remain target-grounded and ordered by severity. After remediation, the same
+packet is updated with the fresh diff, affected validation sections, and an
+entry in `Update Log`. A second packet is not created for the same review.
 
 The packet is task-local execution evidence, not product source. The repository
 publishes this review contract, not individual review packets.

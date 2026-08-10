@@ -5,6 +5,22 @@ description: Prepare one packet-first reviewer handoff with an exact complete di
 
 # Reviewer Handoff
 
+Classify the change before entering this skill. A Mechanical change has no
+review packet; only Simple, Ordinary, or Strong reviewable changes use the
+deterministic handoff below.
+
+## Worker Result Projection
+
+The selected worker packet's Output Contract is authoritative.
+`writing-plans` validates the mandatory `ofk.worker-result.v1` result against
+the selected `ofk.task-contract.v1` package before this skill uses its changed
+files, behavior, checks, or failure state. Handoff projects accepted facts into
+one generic review packet; it does not define or revalidate either versioned
+schema, reinterpret JSON versus prose, or duplicate their field tables.
+
+The deterministic updater owns this review-packet boundary. It does not provide
+an alternate worker-packet contract or change the task/result validation path.
+
 ## Diff selection
 
 - Use `git diff` first for targets inside a Git worktree. Use the no-Git tool only for an
@@ -36,6 +52,9 @@ description: Prepare one packet-first reviewer handoff with an exact complete di
   manifest unless a task explicitly requires one.
 - Capture and build must run from the same cwd when declarations use relative targets. Prefer
   absolute target paths for global configuration or workflows that can change cwd.
+- The review target is the current approved task-contract revision against its captured baseline.
+  Exclude changes already accepted under an earlier revision; do not let a cumulative worktree
+  diff silently reintroduce them into the review.
 
 ## Ownership and timing
 
@@ -44,8 +63,10 @@ description: Prepare one packet-first reviewer handoff with an exact complete di
 - Create the initial packet only after implementation, integration checks, and applicable browser
   validation are complete.
 - Reviewers consume the packet, return findings to the orchestrator, and write no files.
-- After remediation or late evidence, update the existing sections in place and append a short entry
-  to `## Update Log`. Never create a second packet or silently replace the target.
+- Coalesce implementation, validation, integration, and browser evidence, then update the
+  deterministic packet once per integration wave or remediation wave rather than once per evidence
+  file. After remediation or late evidence, update the existing sections in place and append a
+  short entry to `## Update Log`. Never create a second packet or silently replace the target.
 
 ## Deterministic update
 

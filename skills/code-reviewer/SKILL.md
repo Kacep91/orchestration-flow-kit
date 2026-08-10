@@ -14,7 +14,11 @@ description: Packet-first, strictly read-only review of an exact code-change tar
   return `BLOCKED` and name the missing evidence.
 - Review target-caused material risks and project contracts. Do not report style preferences or
   unrelated pre-existing defects.
-- Do not produce a diff summary. Findings come first.
+- Do not produce a diff summary. Findings come first in the structured result.
+- Every lane returns exactly `ofk.review-lane-result.v1` as JSON. Use the canonical
+  [schema](references/review-lane-result.v1.schema.json) and
+  [validator](scripts/validate_review_lane_result.py); do not duplicate their field tables in
+  this skill. The orchestrator also runs the validator's group mode before accepting a review.
 
 ## Mutually exclusive modes
 
@@ -23,16 +27,47 @@ Select exactly one mode before dispatching:
 | Mode | Use | Dispatch |
 | --- | --- | --- |
 | **Skip mechanical** | Formatting, whitespace, comments, or equivalent changes with no runtime, control-flow, or contract impact, when checks pass and review is not required | No reviewer; tell the orchestrator it was skipped. |
-| **Simple Sol Low** | Low-risk, localized behavior | One read-only Sol Low reviewer. |
-| **Ordinary Sol High** | Normal behavior or contract changes; default mode | One read-only Sol High reviewer. |
-| **Strong Sol High + Kimi K3 Max** | High-risk or explicitly independent review | One strong-review dispatch/session with Sol High plus Kimi K3 Max by default. Do not retry transport. If Kimi fails, mark the result degraded and return the Sol findings plus the limitation. |
+| **Weak / Simple Sol Low** | Low-risk, localized behavior | One separate `simple-code-reviewer` dispatch on Sol Low, at most once after integration; no external lane. |
+| **Medium / Ordinary** | Normal behavior or contract changes; default mode | One read-only Sol High lane plus one DeepSeek V4 Pro Max lane through Pi. |
+| **Strong** | High-risk work or an explicitly independent check | One session-bounded group: Sol High plus DeepSeek V4 Pro Max plus GLM 5.2 Max when the quota route supports both external lanes. |
 
-Do not combine modes or add an extra lane after dispatch. The orchestrator owns mode selection,
-remediation, and any later review request.
+Do not combine modes or add an extra lane after dispatch. Weak/simple remains
+separate from this role. Medium/ordinary and strong are mutually exclusive with
+weak and with each other. Strong replaces the other modes and runs at most once
+per session; the orchestrator owns mode selection, remediation, and any later
+review request.
 
-For strong mode, read [strong-review.md](references/strong-review.md) before dispatch. Set the
-session-used flag before launching either lane. A failed Kimi transport is degraded evidence, not
-permission to retry or substitute another model.
+For strong mode, read [strong-review.md](references/strong-review.md) before
+dispatch and set the session-used flag before launching any lane.
+
+## External quota routing
+
+Before any external review dispatch, run
+`python3 skills/pi-worker/scripts/check_review_usage.py`. This is a read-only
+quota/balance preflight and never a model prompt. Use its single route result
+without retry or mid-flight provider switching:
+
+| Route | Medium / Ordinary | Strong | Status |
+| --- | --- | --- | --- |
+| `opencode-go` | `opencode-go/deepseek-v4-pro` | `opencode-go/deepseek-v4-pro` and `opencode-go/glm-5.2` | Full when every required report is complete. |
+| `deepseek` | `deepseek/deepseek-v4-pro` | `deepseek/deepseek-v4-pro`; GLM is intentionally omitted | Strong is explicitly degraded. |
+| `none` | No external lane | No external lane | Incomplete; do not report a completed review. |
+
+OpenCode Go is available only when its rolling, weekly, and monthly windows
+are present and below 100%. Missing or invalid configuration, an exhausted
+window, timeout, malformed response, or API error makes it unavailable. Direct
+DeepSeek is a fallback only when its balance is confirmed positive.
+
+Every external lane uses Pi with `--thinking max`, no tools, one complete
+read-only packet, and no OMP. A missing, failed, or incomplete external report
+cannot be presented as a full-strength `PASS`. Preserve the packet boundary and
+the JSON report contract.
+
+Every external review lane uses the role-bound Pi rule in
+`skills/pi-worker/SKILL.md` for its imperative assignment, named work,
+packet-required report, and unchanged shared packet; do not duplicate a long
+prompt template here. A semantic mismatch is incomplete evidence with no
+semantic corrective retry; preserve the one-shot route and verdict semantics.
 
 ## Packet boundary
 
@@ -63,20 +98,10 @@ not a separate mode or a `ponytail-review` companion.
 
 ## Findings
 
-Return a human report with findings first. Every active finding uses a stable local ID and includes:
-
-```md
-### CR-001
-- Severity: BLOCKER | HIGH | MEDIUM | LOW
-- Location: `path/to/file:line`
-- Risk: Concrete failure, exposure, or cost.
-- Causality: How the target introduced or worsened it.
-- Evidence: Packet evidence or the one authorized check.
-- First fix: Smallest credible remediation.
-```
-
-Sort findings by severity. Use exactly one verdict: `APPROVED`, `NEEDS_CHANGES`, or `BLOCKED`.
-Any confirmed material finding, including `LOW`, requires `NEEDS_CHANGES`; missing or stale packet
-context requires `BLOCKED`. `APPROVED` requires sufficient target-bound validation and no unresolved
-target-caused failure. After findings, include only relevant validation, residual risks, or
-questions. Return the report to the orchestrator; never write it to disk.
+Return exactly one JSON object and no Markdown fences or surrounding prose. The
+selected code-review mode and lane must match the packet. The canonical
+validator enforces identity, finding order, verdict consistency, and the
+transport metadata/group requirements; transport success alone is not review
+acceptance. `APPROVED` requires no findings, while `NEEDS_CHANGES` or `BLOCKED`
+must be justified by schema-valid findings. Return the object to the
+orchestrator and never write it to disk.

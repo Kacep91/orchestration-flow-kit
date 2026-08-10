@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render deterministic worker packages and compact retry deltas."""
+"""Render contract-bound worker packages and retry deltas."""
 
 from __future__ import annotations
 
@@ -12,43 +12,36 @@ import sys
 import tempfile
 from typing import Any, Mapping
 
+try:
+    from task_contract import ContractError, find_package, load_contract
+except ImportError:  # pragma: no cover - supports package-style imports in callers
+    from .task_contract import ContractError, find_package, load_contract
+
 
 class PacketError(ValueError):
     """Raised when packet input does not match the supported contract."""
 
 
-INITIAL_HEADER = (
-    "# Worker Package\n\n"
+CONTRACT_PROTOCOL = "ofk.worker-result.v1"
+CONTRACT_PACKET_PREFIX = f"Protocol: {CONTRACT_PROTOCOL}\n\n"
+_INITIAL_PACKET_PREFIX = (
+    CONTRACT_PACKET_PREFIX
+    + "# Worker Package\n\n"
     "This packet contains one bounded implementation package.\n\n"
     "## Role Contract\n\n"
     "You are the assigned implementation worker. Read the declared context, "
     "change only the allowlisted files, and run the declared validation. "
     "Do not widen scope, alter contracts, or delegate.\n\n"
-    "## Output Contract\n\n"
-    "Return a handoff of at most 1500 characters. Report changed files, "
-    "delivered behavior, exact validation results, assumptions, residual risk, "
-    "and unrelated failures. For task-owned failures, include the normalized "
-    "fingerprint, current hypothesis, consecutive count, and reset reason.\n\n"
-    "## Worker Package\n\n"
 )
-
-RETRY_HEADER = (
-    "# Worker Retry Delta\n\n"
-    "This delta applies only to an existing worker package owned by the same role.\n\n"
+_RETRY_PACKET_PREFIX = (
+    CONTRACT_PACKET_PREFIX
+    + "# Worker Retry Delta\n\n"
+    "This delta applies only to the selected contract package.\n\n"
     "## Role Contract\n\n"
-    "Remain the original assigned worker. Investigate only the reported failure "
-    "and preserve the original package scope and contracts.\n\n"
-    "## Output Contract\n\n"
-    "Return only the changed failure, validation, diff, hypothesis, and retry "
-    "state. Do not restate the original package.\n\n"
-    "## Retry Delta\n\n"
+    "Remain the assigned worker. Investigate only the reported failure and "
+    "preserve the selected package scope and contracts.\n\n"
 )
 
-INITIAL_TOP_KEYS = frozenset(("owner", "package"))
-PACKAGE_KEYS = frozenset(
-    ("id", "objective", "scope", "contracts", "steps", "evidence", "validation")
-)
-SCOPE_KEYS = frozenset(("write_allowlist", "read_context", "non_scope"))
 RETRY_KEYS = frozenset(
     (
         "owner",
@@ -78,7 +71,6 @@ RETRY_SCOPE_KEYS = frozenset(
         "ledger",
     )
 )
-
 VOLATILE_KEY_PARTS = (
     "timestamp",
     "createdat",
@@ -150,12 +142,6 @@ def read_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def _require_object(value: Any, field: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise PacketError(f"{field} must be an object")
-    return value
-
-
 def _validate_keys(
     value: Mapping[str, Any],
     allowed: frozenset[str],
@@ -211,104 +197,10 @@ def _render_numbered(values: list[str]) -> str:
     return "\n".join(f"{index}. {value}" for index, value in enumerate(values, start=1))
 
 
-def _normalize_initial(value: Mapping[str, Any]) -> dict[str, Any]:
-    _validate_keys(value, INITIAL_TOP_KEYS, INITIAL_TOP_KEYS, "initial")
-    owner = _required_line(value["owner"], "owner")
-    package = _require_object(value["package"], "package")
-    _validate_keys(package, PACKAGE_KEYS, PACKAGE_KEYS, "package")
-
-    scope = _require_object(package["scope"], "package.scope")
-    _validate_keys(scope, SCOPE_KEYS, SCOPE_KEYS, "package.scope")
-
-    return {
-        "owner": owner,
-        "package": {
-            "id": _required_line(package["id"], "package.id"),
-            "objective": _required_line(package["objective"], "package.objective"),
-            "scope": {
-                "write_allowlist": _required_lines(
-                    scope["write_allowlist"],
-                    "package.scope.write_allowlist",
-                    sort_items=True,
-                ),
-                "read_context": _required_lines(
-                    scope["read_context"],
-                    "package.scope.read_context",
-                    sort_items=True,
-                ),
-                "non_scope": _required_lines(
-                    scope["non_scope"],
-                    "package.scope.non_scope",
-                    sort_items=True,
-                ),
-            },
-            "contracts": _required_lines(package["contracts"], "package.contracts", sort_items=True),
-            "steps": _required_lines(package["steps"], "package.steps", sort_items=False),
-            "evidence": _required_lines(package["evidence"], "package.evidence", sort_items=True),
-            "validation": _required_lines(
-                package["validation"],
-                "package.validation",
-                sort_items=True,
-            ),
-        },
-    }
-
-
-def _normalize_retry(value: Mapping[str, Any], *, expected_owner: str | None) -> dict[str, Any]:
-    if set(value) & RETRY_SCOPE_KEYS:
-        raise PacketError("retry delta cannot replace scope or contracts")
-    required = frozenset(RETRY_KEYS - {"reset_reason", "changed_diff", "diff_reference"})
-    _validate_keys(value, RETRY_KEYS, required, "retry")
-
-    diff_keys = set(value) & {"changed_diff", "diff_reference"}
-    if len(diff_keys) != 1:
-        raise PacketError("retry must provide exactly one of changed_diff or diff_reference")
-
-    owner = _required_line(value["owner"], "owner")
-    if expected_owner is not None and owner != expected_owner:
-        raise PacketError("retry owner does not match the initial package owner")
-
-    count = value["consecutive_count"]
-    if isinstance(count, bool) or not isinstance(count, int):
-        raise PacketError("consecutive_count must be a non-negative integer")
-    if count < 0:
-        raise PacketError("consecutive_count must be a non-negative integer")
-
-    reset_reason = None
-    if "reset_reason" in value:
-        reset_reason = _required_line(value["reset_reason"], "reset_reason")
-    elif count == 0:
-        raise PacketError("reset_reason is required when consecutive_count is 0")
-
-    result: dict[str, Any] = {
-        "owner": owner,
-        "fingerprint": _required_line(value["fingerprint"], "fingerprint"),
-        "latest_validation_evidence": _required_lines(
-            value["latest_validation_evidence"],
-            "latest_validation_evidence",
-            sort_items=True,
-        ),
-        "revised_hypothesis": _required_line(value["revised_hypothesis"], "revised_hypothesis"),
-        "consecutive_count": count,
-        "reset_reason": reset_reason,
-    }
-    if "changed_diff" in value:
-        result["changed_diff"] = _required_text(value["changed_diff"], "changed_diff")
-    else:
-        result["diff_reference"] = _required_line(value["diff_reference"], "diff_reference")
-    return result
-
-
-def render_initial(value: Mapping[str, Any]) -> str:
-    """Return a deterministic initial packet for exactly one package."""
-
-    normalized = _normalize_initial(value)
-    owner = normalized["owner"]
-    package = normalized["package"]
+def _render_package_body(package: Mapping[str, Any]) -> str:
     scope = package["scope"]
     return (
-        INITIAL_HEADER
-        + f"- Owner: {owner}\n"
+        f"- Owner: {package['owner']}\n"
         + f"- Package: {package['id']}\n\n"
         + "### Objective\n\n"
         + f"{package['objective']}\n\n"
@@ -325,9 +217,148 @@ def render_initial(value: Mapping[str, Any]) -> str:
         + _render_numbered(package["steps"])
         + "\n\n### Evidence\n\n"
         + _render_bullets(package["evidence"])
-        + "\n\n### Validation\n\n"
-        + _render_bullets(package["validation"])
         + "\n"
+    )
+
+
+def _render_output_contract(contract: Mapping[str, Any], package: Mapping[str, Any]) -> str:
+    example = {
+        "schema": CONTRACT_PROTOCOL,
+        "task_id": contract["task_id"],
+        "revision": contract["revision"],
+        "package_id": package["id"],
+        "status": "passed|failed",
+        "changed_files": ["repo/relative/path.py"],
+        "delivered_behavior": "non-empty string",
+        "checks": [
+            {
+                "id": "declared-check-id",
+                "status": "pass|fail|not_run",
+                "evidence": "non-empty string",
+            }
+        ],
+        "assumptions": [],
+        "residual_risks": [],
+        "unrelated_failures": [],
+        "failure": {
+            "kind": "task_owned|environment",
+            "check_id": "declared-check-id|null",
+            "failure_class": "non-empty string",
+            "stable_location": "non-empty string",
+            "normalized_message": "non-empty string",
+            "hypothesis": "non-empty string",
+            "consecutive_count": 0,
+            "reset_reason": "non-empty string|null",
+            "diff_reference": "non-empty string|null",
+        },
+    }
+    return (
+        "## Output Contract\n\n"
+        "Return exactly one JSON object, with no Markdown fences or extra prose, "
+        "using these exact fields. The identity values are fixed by this packet; "
+        "checks must contain exactly one entry for every declared Check ID.\n\n"
+        "```json\n"
+        + json.dumps(example, ensure_ascii=True, indent=2)
+        + "\n```\n\n"
+        "`passed` requires every check to be `pass` and omits `failure`. "
+        "`failed` requires a `fail` or `not_run` check and the complete `failure` object.\n\n"
+    )
+
+
+def _render_contract_header(
+    contract: Mapping[str, Any], package: Mapping[str, Any], *, retry: bool
+) -> str:
+    check_lines = [
+        f"{index}. {entry['id']}: {entry['command']}"
+        for index, entry in enumerate(package["validation"], start=1)
+    ]
+    prefix = _RETRY_PACKET_PREFIX if retry else _INITIAL_PACKET_PREFIX
+    return (
+        prefix
+        + _render_output_contract(contract, package)
+        + "## Check IDs\n\n"
+        + "\n".join(check_lines)
+        + "\n\n"
+    )
+
+
+def _normalize_retry(value: Mapping[str, Any], *, expected_owner: str) -> dict[str, Any]:
+    if set(value) & RETRY_SCOPE_KEYS:
+        raise PacketError("retry input cannot replace scope or contracts")
+    required = frozenset(RETRY_KEYS - {"reset_reason", "changed_diff", "diff_reference"})
+    _validate_keys(value, RETRY_KEYS, required, "retry input")
+
+    diff_keys = set(value) & {"changed_diff", "diff_reference"}
+    if len(diff_keys) != 1:
+        raise PacketError("retry input must provide exactly one of changed_diff or diff_reference")
+
+    owner = _required_line(value["owner"], "retry input.owner")
+    if owner != expected_owner:
+        raise PacketError("retry input.owner does not match the canonical package owner")
+
+    count = value["consecutive_count"]
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise PacketError("retry input.consecutive_count must be a non-negative integer")
+
+    reset_reason = None
+    if "reset_reason" in value:
+        reset_reason = _required_line(value["reset_reason"], "retry input.reset_reason")
+    elif count == 0:
+        raise PacketError("retry input.reset_reason is required when consecutive_count is 0")
+
+    result: dict[str, Any] = {
+        "owner": owner,
+        "fingerprint": _required_line(value["fingerprint"], "retry input.fingerprint"),
+        "latest_validation_evidence": _required_lines(
+            value["latest_validation_evidence"],
+            "retry input.latest_validation_evidence",
+            sort_items=True,
+        ),
+        "revised_hypothesis": _required_line(
+            value["revised_hypothesis"], "retry input.revised_hypothesis"
+        ),
+        "consecutive_count": count,
+        "reset_reason": reset_reason,
+    }
+    if "changed_diff" in value:
+        result["changed_diff"] = _required_text(value["changed_diff"], "retry input.changed_diff")
+    else:
+        result["diff_reference"] = _required_line(
+            value["diff_reference"], "retry input.diff_reference"
+        )
+    return result
+
+
+def _load_approved_contract(contract_path: Path, approved_contract_path: Path) -> dict[str, Any]:
+    try:
+        current = load_contract(contract_path)
+        approved = load_contract(approved_contract_path)
+    except ContractError as exc:
+        raise PacketError(str(exc)) from exc
+    if current != approved:
+        raise PacketError("current and approved contracts do not match after normalization")
+    return current
+
+
+def _package_for_rendering(
+    contract_path: Path, approved_contract_path: Path, package_id: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    contract = _load_approved_contract(contract_path, approved_contract_path)
+    try:
+        package = find_package(contract, package_id)
+    except ContractError as exc:
+        raise PacketError(str(exc)) from exc
+    return contract, package
+
+
+def render_contract_initial(contract_path: Path, approved_contract_path: Path, package_id: str) -> str:
+    """Render one package from equal normalized current and approved contracts."""
+
+    contract, package = _package_for_rendering(contract_path, approved_contract_path, package_id)
+    return (
+        _render_contract_header(contract, package, retry=False)
+        + "## Worker Package\n\n"
+        + _render_package_body(package)
     )
 
 
@@ -342,12 +373,9 @@ def _diff_fence(diff: str) -> str:
     return f"{fence}diff\n{body}{fence}"
 
 
-def render_retry(value: Mapping[str, Any], *, expected_owner: str | None = None) -> str:
-    """Return only the retry delta, optionally checking the original owner."""
-
-    normalized = _normalize_retry(value, expected_owner=expected_owner)
+def _render_retry_delta(normalized: Mapping[str, Any]) -> str:
     result = (
-        RETRY_HEADER
+        "## Retry Delta\n\n"
         + f"- Owner: {normalized['owner']}\n\n"
         + "### Failure Fingerprint\n\n"
         + f"{normalized['fingerprint']}\n\n"
@@ -370,9 +398,9 @@ def render_retry(value: Mapping[str, Any], *, expected_owner: str | None = None)
     return result
 
 
-def read_initial_owner(path: Path) -> str:
+def _read_initial_package(path: Path) -> str:
     try:
-        data = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise PacketError(f"initial package not found: {path}") from exc
     except UnicodeDecodeError as exc:
@@ -380,17 +408,26 @@ def read_initial_owner(path: Path) -> str:
     except OSError as exc:
         raise PacketError(f"cannot read initial package: {path}") from exc
 
-    if not data.startswith(INITIAL_HEADER):
-        raise PacketError("initial package does not match the worker packet format")
-    marker = "- Owner: "
-    owner_start = data.find(marker, len(INITIAL_HEADER))
-    if owner_start == -1:
-        raise PacketError("initial package is missing its owner")
-    owner_start += len(marker)
-    owner_end = data.find("\n", owner_start)
-    if owner_end == -1:
-        raise PacketError("initial package has an invalid owner line")
-    return _required_line(data[owner_start:owner_end], "initial package owner")
+
+def render_retry(
+    contract_path: Path,
+    approved_contract_path: Path,
+    package_id: str,
+    retry_input_path: Path,
+    initial_package_path: Path,
+) -> str:
+    """Render a retry only when its authoritative initial packet is canonical."""
+
+    contract, package = _package_for_rendering(contract_path, approved_contract_path, package_id)
+    canonical = (
+        _render_contract_header(contract, package, retry=False)
+        + "## Worker Package\n\n"
+        + _render_package_body(package)
+    )
+    if _read_initial_package(initial_package_path) != canonical:
+        raise PacketError("initial package does not exactly match the canonical package")
+    normalized = _normalize_retry(read_json(retry_input_path), expected_owner=package["owner"])
+    return _render_contract_header(contract, package, retry=True) + _render_retry_delta(normalized)
 
 
 def atomic_write(path: Path, content: str) -> None:
@@ -427,14 +464,7 @@ def _paths_collide(first: Path, second: Path) -> bool:
         raise PacketError(f"cannot compare packet paths: {exc}") from exc
 
 
-def _reject_output_collisions(
-    output_path: Path,
-    input_path: Path,
-    initial_package: Path | None,
-) -> None:
-    sources = [("input JSON", input_path)]
-    if initial_package is not None:
-        sources.append(("initial package", initial_package))
+def _reject_output_collisions(output_path: Path, sources: list[tuple[str, Path]]) -> None:
     for label, source in sources:
         if _paths_collide(output_path, source):
             raise PacketError(f"output path collides with {label}: {source}")
@@ -442,27 +472,45 @@ def _reject_output_collisions(
 
 def render_to_path(
     mode: str,
-    input_path: Path,
+    contract_path: Path,
+    approved_contract_path: Path,
+    package_id: str,
     output_path: Path,
     *,
-    initial_package: Path | None = None,
+    retry_input_path: Path | None = None,
+    initial_package_path: Path | None = None,
 ) -> None:
-    if mode == "initial":
-        if initial_package is not None:
-            raise PacketError("--initial-package is valid only for retry mode")
-    elif mode == "retry":
-        if initial_package is None:
-            raise PacketError("retry mode requires --initial-package")
-    else:
+    if mode not in {"initial", "retry"}:
         raise PacketError(f"unknown mode: {mode}")
+    if mode == "initial" and (retry_input_path is not None or initial_package_path is not None):
+        raise PacketError("retry inputs are valid only for retry mode")
+    if mode == "retry" and retry_input_path is None:
+        raise PacketError("retry mode requires --retry-input")
+    if mode == "retry" and initial_package_path is None:
+        raise PacketError("retry mode requires --initial-package")
 
-    _reject_output_collisions(output_path, input_path, initial_package)
-    value = read_json(input_path)
+    sources = [
+        ("contract JSON", contract_path),
+        ("approved contract JSON", approved_contract_path),
+    ]
+    if retry_input_path is not None:
+        sources.append(("retry input JSON", retry_input_path))
+    if initial_package_path is not None:
+        sources.append(("initial package", initial_package_path))
+    _reject_output_collisions(output_path, sources)
+
     if mode == "initial":
-        content = render_initial(value)
+        content = render_contract_initial(contract_path, approved_contract_path, package_id)
     else:
-        expected_owner = read_initial_owner(initial_package)
-        content = render_retry(value, expected_owner=expected_owner)
+        if retry_input_path is None or initial_package_path is None:  # pragma: no cover
+            raise PacketError("retry mode requires retry inputs")
+        content = render_retry(
+            contract_path,
+            approved_contract_path,
+            package_id,
+            retry_input_path,
+            initial_package_path,
+        )
     atomic_write(output_path, content)
 
 
@@ -470,15 +518,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", choices=("initial", "retry"))
     parser.add_argument("--mode", choices=("initial", "retry"))
-    parser.add_argument("--input", required=True, metavar="JSON")
+    parser.add_argument("--contract", required=True, metavar="JSON")
+    parser.add_argument("--approved-contract", required=True, metavar="JSON")
+    parser.add_argument("--package-id", required=True, metavar="ID")
+    parser.add_argument("--retry-input", metavar="JSON")
     parser.add_argument("--output", required=True, metavar="PACKET")
-    parser.add_argument(
-        "--initial-package",
-        "--initial",
-        dest="initial_package",
-        metavar="PACKET",
-        help="existing initial packet required in retry mode",
-    )
+    parser.add_argument("--initial-package", metavar="PACKET")
     return parser
 
 
@@ -487,15 +532,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command and args.mode and args.command != args.mode:
         parser.error("positional mode and --mode disagree")
-    mode = args.mode or args.command
-    if mode is None:
-        parser.error("provide a mode as initial/retry or with --mode")
+    mode = args.mode or args.command or "initial"
+    if mode == "initial":
+        if args.retry_input is not None:
+            parser.error("--retry-input is valid only for retry mode")
+        if args.initial_package is not None:
+            parser.error("--initial-package is valid only for retry mode")
+    else:
+        if args.retry_input is None:
+            parser.error("retry mode requires --retry-input")
+        if args.initial_package is None:
+            parser.error("retry mode requires --initial-package")
+
     try:
         render_to_path(
             mode,
-            Path(args.input),
+            Path(args.contract),
+            Path(args.approved_contract),
+            args.package_id,
             Path(args.output),
-            initial_package=Path(args.initial_package) if args.initial_package else None,
+            retry_input_path=Path(args.retry_input) if args.retry_input else None,
+            initial_package_path=Path(args.initial_package) if args.initial_package else None,
         )
     except (OSError, PacketError, UnicodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

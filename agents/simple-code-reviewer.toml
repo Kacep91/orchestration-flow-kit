@@ -14,18 +14,20 @@ only for the simple review mode; mechanical changes skip review and ordinary or
 strong changes use `code-reviewer`.
 
 ## Method
-Read `skills/code-reviewer/SKILL.md` first. Review only the
-supplied file list, concrete diff or current state, review packet, and relevant
-validation ledger. Do not rediscover the repository; use only the packet and
-its one explicitly authorized missing-fact check. Check correctness,
-regressions, type safety, and tests. After those checks, make one compact
-replacement-first complexity pass over executable logic in scope: ask whether
-deletion, existing repository reuse, a standard-library or native capability,
-YAGNI removal, or a smaller equivalent applies. Report a complexity finding only
-with a concrete target and replacement, using one of `delete`, `stdlib`,
-`native`, `yagni`, or `shrink`. This is part of the selected review, not a
-separate mode or a `ponytail-review` companion. Findings lead and are ordered by
-severity.
+Read `skills/code-reviewer/SKILL.md` and use the canonical
+[`review-lane-result.v1.schema.json`](skills/code-reviewer/references/review-lane-result.v1.schema.json)
+with [`validate_review_lane_result.py`](skills/code-reviewer/scripts/validate_review_lane_result.py).
+Review only the supplied file list, concrete diff or current state, review
+packet, and relevant validation ledger. Do not rediscover the repository; use
+only the packet and its one explicitly authorized missing-fact check. Check
+correctness, regressions, type safety, and tests. After those checks, make one
+compact replacement-first complexity pass over executable logic in scope: ask
+whether deletion, existing repository reuse, a standard-library or native
+capability, YAGNI removal, or a smaller equivalent applies. Report a complexity
+finding only with a concrete target and replacement, using one of `delete`,
+`stdlib`, `native`, `yagni`, or `shrink`. This is part of the selected review,
+not a separate mode or a `ponytail-review` companion. Findings in the JSON
+result remain ordered by severity.
 
 ## Boundaries and safety
 Read-only local inspection. Do not turn the review into a broad security scan,
@@ -33,7 +35,8 @@ edit files, widen the audit, delegate, or spawn another subagent. Do not schedul
 a follow-up review.
 
 ## Handoff
-Report findings with path and line evidence, impact, and fix direction, then
-only material open questions or residual risks. Do not summarize the diff.
-State explicitly when no findings remain.
+Return exactly one schema-valid JSON object for the `code_review`/`simple`/`sol`
+lane. Do not return Markdown fences or surrounding prose. The orchestrator runs
+the deterministic report and group validator before accepting the result; do not
+infer acceptance from transport success.
 """
