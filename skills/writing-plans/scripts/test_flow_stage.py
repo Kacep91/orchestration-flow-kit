@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -57,7 +58,7 @@ class FlowStageTests(unittest.TestCase):
                         "steps": ["start", "finish"],
                         "evidence": ["focused test"],
                     },
-                    "checks": [{"id": "C1", "command": "touch SHOULD_NOT_EXIST"}],
+                    "checks": [{"id": "C1", "command": "python3 -B -c 'pass'"}],
                 }
             ),
             encoding="utf-8",
@@ -90,6 +91,9 @@ class FlowStageTests(unittest.TestCase):
         self.assertIn("recorded_at", events[0])
 
     def test_finish_builds_diff_inventory_and_canonical_result(self) -> None:
+        task = json.loads(self.contract.read_text(encoding="utf-8"))
+        task["checks"] = [{"id": "C1", "command": "printf 'checked\\n' >> README.md"}]
+        self.contract.write_text(json.dumps(task), encoding="utf-8")
         flow_stage.start_stage(
             self.contract, "P1", self.baseline, self.packet, self.telemetry
         )
@@ -130,11 +134,143 @@ class FlowStageTests(unittest.TestCase):
         self.assertEqual(bundle["result_status"], "passed")
         self.assertEqual(bundle["inventory"]["actual_changed_files"], ["README.md"])
         self.assertIn("+after", self.diff.read_text(encoding="utf-8"))
+        self.assertIn("+checked", self.diff.read_text(encoding="utf-8"))
         self.assertEqual(self.actual.read_bytes(), b"README.md\0")
         self.assertEqual(json.loads(self.accepted.read_text())["schema"], "ofk.worker-result.v2")
         events = [json.loads(line) for line in self.telemetry.read_text().splitlines()]
         self.assertEqual([event["event"] for event in events], ["start", "finish"])
         self.assertEqual([event["stage"] for event in events], ["implement", "implement"])
+        self.assertEqual(events[-1]["checks"][0]["exit_code"], 0)
+        self.assertIn("exit_code=0", json.loads(self.accepted.read_text())["checks"][0]["evidence"])
+
+    def test_finish_replaces_not_run_worker_checks_with_authoritative_pass(self) -> None:
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        self.result.write_text(
+            json.dumps(
+                {
+                    "schema": "ofk.worker-result.v2",
+                    "task_id": "stage-test",
+                    "revision": 1,
+                    "package_id": "P1",
+                    "status": "passed",
+                    "actual_changed_files": [],
+                    "delivered_behavior": "worker left the check pending",
+                    "checks": [{"id": "C1", "status": "not_run", "evidence": "finish owns the check"}],
+                    "assumptions": [],
+                    "residual_risks": [],
+                    "unrelated_failures": [],
+                    "warnings": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        finished = flow_stage.finish_stage(
+            self.contract,
+            "P1",
+            self.baseline,
+            self.diff,
+            self.actual,
+            self.result,
+            self.telemetry,
+            self.accepted,
+        )
+
+        self.assertEqual(finished["result_status"], "passed")
+        accepted = json.loads(self.accepted.read_text(encoding="utf-8"))
+        self.assertEqual(accepted["checks"][0]["status"], "pass")
+        self.assertIn("command=", accepted["checks"][0]["evidence"])
+
+    def test_finish_rejects_missing_or_changed_start_contract(self) -> None:
+        with self.assertRaisesRegex(flow_stage.StageError, "start event not found"):
+            flow_stage.finish_stage(
+                self.contract,
+                "P1",
+                self.baseline,
+                self.diff,
+                self.actual,
+                self.result,
+                self.telemetry,
+                self.accepted,
+            )
+
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        task = json.loads(self.contract.read_text(encoding="utf-8"))
+        task["goal"] = "changed after stage start"
+        self.contract.write_text(json.dumps(task), encoding="utf-8")
+        with self.assertRaisesRegex(flow_stage.StageError, "contract digest mismatch"):
+            flow_stage.finish_stage(
+                self.contract,
+                "P1",
+                self.baseline,
+                self.diff,
+                self.actual,
+                self.result,
+                self.telemetry,
+                self.accepted,
+            )
+
+    def test_failed_check_records_finish_telemetry_without_publishing(self) -> None:
+        task = json.loads(self.contract.read_text(encoding="utf-8"))
+        task["checks"] = [
+            {"id": "C1", "command": "printf 'checked\\n' > README.md; printf 'boom\\n' >&2; exit 7"}
+        ]
+        self.contract.write_text(json.dumps(task), encoding="utf-8")
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        self.result.write_text("{}", encoding="utf-8")
+
+        with self.assertRaisesRegex(flow_stage.StageError, "failed or timed out"):
+            flow_stage.finish_stage(
+                self.contract,
+                "P1",
+                self.baseline,
+                self.diff,
+                self.actual,
+                self.result,
+                self.telemetry,
+                self.accepted,
+            )
+
+        self.assertFalse(self.accepted.exists())
+        self.assertFalse(self.diff.exists())
+        self.assertFalse(self.actual.exists())
+        events = [json.loads(line) for line in self.telemetry.read_text().splitlines()]
+        self.assertEqual(events[-1]["event"], "finish")
+        self.assertEqual(events[-1]["status"], "failed")
+        self.assertEqual(events[-1]["checks"][0]["exit_code"], 7)
+        self.assertIn("boom", events[-1]["checks"][0]["stderr_excerpt"])
+
+    def test_timed_out_check_records_none_exit_code(self) -> None:
+        task = json.loads(self.contract.read_text(encoding="utf-8"))
+        task["checks"] = [{"id": "C1", "command": "python3 -c 'import time; time.sleep(1)'"}]
+        self.contract.write_text(json.dumps(task), encoding="utf-8")
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        self.result.write_text("{}", encoding="utf-8")
+
+        with mock.patch.object(flow_stage, "CHECK_TIMEOUT_SECONDS", 0.01):
+            with self.assertRaisesRegex(flow_stage.StageError, "failed or timed out"):
+                flow_stage.finish_stage(
+                    self.contract,
+                    "P1",
+                    self.baseline,
+                    self.diff,
+                    self.actual,
+                    self.result,
+                    self.telemetry,
+                    self.accepted,
+                )
+
+        event = json.loads(self.telemetry.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertTrue(event["checks"][0]["timed_out"])
+        self.assertIsNone(event["checks"][0]["exit_code"])
 
     def test_cli_emits_one_json_bundle_without_command_execution(self) -> None:
         output = StringIO()
@@ -161,7 +297,7 @@ class FlowStageTests(unittest.TestCase):
 
     def test_script_entrypoint_resolves_canonical_handoff_module(self) -> None:
         process = subprocess.run(
-            [sys.executable, str(Path(flow_stage.__file__)), "--help"],
+            [sys.executable, "-B", str(Path(flow_stage.__file__)), "--help"],
             cwd=self.root,
             check=False,
             stdout=subprocess.PIPE,

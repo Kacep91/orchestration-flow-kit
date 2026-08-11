@@ -228,6 +228,26 @@ class WorkerResultTests(unittest.TestCase):
         with self.assertRaisesRegex(validator.ResultError, "requires a fail"):
             self.validate(failed_without_failed_check)
 
+        worker_failure = self.result_payload()
+        worker_failure["status"] = "failed"
+        worker_failure["checks"] = [
+            {"id": "CHK-ONE", "status": "not_run", "evidence": "finish owns it"},
+            {"id": "CHK-TWO", "status": "not_run", "evidence": "finish owns it"},
+        ]
+        worker_failure["failure"] = self.environment_failure()
+        self.write_json(self.result_path, worker_failure)
+        with self.assertRaisesRegex(validator.ResultError, "requires a fail"):
+            validator.validate_result(
+                self.contract_path,
+                self.result_path,
+                "package-1",
+                self.actual_path,
+                authoritative_checks=[
+                    {"id": "CHK-ONE", "status": "pass", "evidence": "finish pass"},
+                    {"id": "CHK-TWO", "status": "pass", "evidence": "finish pass"},
+                ],
+            )
+
         failed_without_details = self.result_payload()
         failed_without_details["status"] = "failed"
         failed_without_details["checks"] = [

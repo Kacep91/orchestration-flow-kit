@@ -9,7 +9,8 @@
 </div>
 
 This repository describes a reproducible way to handle development work:
-collect facts, plan the task, change files, run checks, and review the result.
+collect facts, choose the smallest task contract, change files, run authoritative
+checks, and review the result.
 It is a set of local rules and tools, not a hosted service or deployment
 system.
 
@@ -22,11 +23,11 @@ work is done. This kit makes ownership boundaries and evidence explicit:
 
 | Pain point | What the kit does | Why it matters |
 | --- | --- | --- |
-| Task context is split between a plan, chat, and several requirement copies. | One human-readable `plan.md` is converted into `.tasks/<slug>/task.json`. | The task has one machine-readable contract describing its owner, permitted files, and checks. No second approved copy is needed. |
+| Task context is split between a plan, chat, and several requirement copies. | Guarded and strict work uses a human-readable `plan.md`; exact bounded fast work can use one complete `.tasks/<slug>/task.json`. | The task has one machine-readable contract describing its owner, permitted files, and checks. No second approved copy is needed. |
 | Repository searches are repeated, consume the main model's context, and leave no citations. | The Luna `explorer` performs a bounded evidence pass in advance. | Sol receives paths, line numbers, short excerpts, known facts, and gaps. Only disputed or critical places are reread. |
 | Each worker receives context assembled manually and differently. | `flow_stage.py start` validates the task, captures its starting state, and prepares the worker packet. | Every worker gets the same boundaries and starting point; preparation does not depend on chat memory. |
 | After the work, it is hard to tell which files really changed or whether someone else's work was touched. | The flow keeps a write allowlist, a baseline snapshot, and a computed change inventory. | The inventory computed from the starting state is authoritative. Writes outside the allowed scope and path or symlink escapes block acceptance; unrelated new paths remain visible as warnings. |
-| A worker can say that checks passed even when a command failed. | A structured `ofk.worker-result.v2` result and `flow_stage.py finish`. | The validator checks task identity, package, commands, and actual files. A false `passed` status is rejected. |
+| A worker can say that checks passed even when a command failed. | `flow_stage.py finish` executes the declared commands and records exit-code evidence. | A failed or timed-out check leaves finish telemetry and cannot publish an accepted result. |
 | A small change gets stuck in a heavy review, while a risky change gets no extra scrutiny. | The `fast`, `guarded`, and `strict` modes. | Ordinary work takes the short path; extra review is selected by risk or by the owner's explicit request. |
 | A retry forgets why the previous attempt failed and starts the investigation over. | Sol records the failure fingerprint, hypothesis, evidence, and reset reason. | The same package owner receives only new failure information, not a newly invented task. |
 | A reviewer has to reconstruct the task from chat and the whole repository. | A structured handoff packet contains the contract, accepted result, exact diff, and check results. | Review covers one concrete task revision instead of guesses about the author's intent. |
@@ -35,30 +36,31 @@ work is done. This kit makes ownership boundaries and evidence explicit:
 
 ## The Fast Path: `fast`
 
-`fast` is the default mode for ordinary bounded changes. After the worker and
-checks, it runs the mandatory Sol Low review through `simple-code-reviewer` in
+`fast` is the default mode for ordinary bounded changes. It needs only one
+complete `task.json`, with no `plan.md` or approval artifact. After the worker
+and authoritative finish checks, it runs the mandatory Sol Low review through `simple-code-reviewer` in
 wire mode `simple` (the result-exchange format for that lane). The complete path
 is:
 
-1. Write a short human plan in `.tasks/<slug>/plan.md` with the goal,
-   assumptions, task boundaries, success criteria, and check commands.
-2. Derive one `.tasks/<slug>/task.json` with `task_id`, `revision`, the goal,
+1. Create one `.tasks/<slug>/task.json` with `task_id`, `revision`, the goal,
    package, write allowlist, and check commands. `flow_mode` is optional;
    omitting it selects `fast`.
-3. Run `flow_stage.py start`. It validates the task and package, captures the
+2. Run `flow_stage.py start`. It validates the task and package, captures the
    starting file state, prepares the worker instructions, and returns one JSON
    context bundle.
-4. After that bundle, batch only the remaining known-independent read-only
+3. After that bundle, batch only the remaining known-independent read-only
    operations. Dependent operations, writes, and checks remain sequential.
-5. The worker changes only allowed files, runs the commands declared by the
-   task, and returns one `ofk.worker-result.v2` result with their exact statuses.
-6. Run `flow_stage.py finish`. It builds the exact diff, computes the actual
-   changed-file inventory, and validates the structured result.
-7. Once the implementation result is accepted, `fast-code-review` runs. When a
+4. The worker changes only allowed files and returns one `ofk.worker-result.v2`
+   result. It may report a declared check as `not_run`.
+5. Run `flow_stage.py finish`. It verifies the start contract digest, reruns
+   every declared command from the repository root, and only after success
+   builds the exact diff, computes the actual changed-file inventory, and
+   validates the structured result.
+6. Once the implementation result is accepted, `fast-code-review` runs. When a
    check fails, Sol records one hypothesis and gives the same package owner only
    the new failure information.
 
-In `guarded`, an already-given approval is recorded before implementation, and
+In `guarded`, a human `plan.md` and already-given approval are recorded before implementation, and
 the Sol High and DeepSeek V4 Pro Max group runs in wire mode `ordinary` after
 the checks. `strict` is enabled only by a direct user request: code review uses
 Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in wire mode `strong`, while
@@ -76,16 +78,18 @@ reviewer is unavailable or returns incomplete evidence, the status is
   `deepseek-explorer` is not automatic and is used only when explicitly
   requested by the user.
 - **`luna-worker`** owns one bounded package of changes. It reads the necessary
-  context, changes only allowed files, runs the declared checks, and returns a
-  structured result. It cannot delegate further or change the task contract.
+  context, changes only allowed files, may run focused checks, and returns a
+  structured result. `finish` supplies authoritative check evidence. It cannot
+  delegate further or change the task contract.
 - **A reviewer** receives a prepared packet, is read-only, and returns concrete
   findings. A finding produces `needs_changes`; a reviewer or provider failure
   produces `incomplete`.
 
 ## Main Artifacts
 
-- `.tasks/<slug>/plan.md` is for the human: it explains the goal, assumptions,
-  scope, criteria, and checks.
+- `.tasks/<slug>/plan.md` is required for guarded and strict work; it explains
+  the goal, assumptions, scope, criteria, and checks. Exact bounded fast work
+  can use only its complete task contract.
 - `.tasks/<slug>/task.json` is for tools: it is the only task contract, with
   identity, revision, allowed files, checks, and `flow_mode`.
 - A **baseline** is the state of the allowed files before work begins. The
@@ -102,9 +106,10 @@ reviewer is unavailable or returns incomplete evidence, the status is
 
 ## Boundary Guarantees And Recovery
 
-Acceptance is blocked by identity mismatches, path or symlink escapes beyond
+Acceptance is blocked by identity mismatches, a start/finish contract digest
+mismatch, path or symlink escapes beyond
 the permitted boundaries, writes outside the allowlist, a false `passed`
-status, or an unapproved destructive operation, data-loss risk, or security
+status, failed or timed-out declared checks, or an unapproved destructive operation, data-loss risk, or security
 violation. Unrelated new paths and HEAD movement are advisory telemetry. If a worker only gets its claimed file list wrong, the
 flow emits a warning but keeps the baseline-computed inventory as the source of
 truth.
@@ -118,6 +123,12 @@ reconciliation service.
 An owner override may explicitly waive a local review step, but the record must
 say `SKIPPED_BY_OWNER` or `OWNER_OVERRIDE`, never `PASS`. It does not waive
 system limits, actual tool state, or consent required for a dangerous operation.
+
+The normalized task contract is hashed at `start` and the same digest is
+required at `finish`. Repository-root validation prefers the contract's
+worktree and falls back to the invocation directory only when no Git root is
+available. A Pi timeout terminates its whole process group and leaves prior
+accepted output untouched.
 
 ## Config Topology
 
@@ -147,10 +158,12 @@ flowchart TD
     SYNTH --> ANSWER
     KIND -->|Change or failure| DISCOVERY{"Nontrivial task?"}
     DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
-    CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
-    DISCOVERY -->|No| PLAN
-    PLAN --> PRECHECK{"Strict pre-mortem\nselected?"}
-    PRECHECK -->|No| TASK["One task JSON\n.tasks/<slug>/task.json"]
+    CHANGE_EXPLORER --> PLAN{"Plan required?"}
+    DISCOVERY -->|No: fast-safe| PLAN
+    PLAN -->|Yes: guarded/strict| HUMANPLAN["Human plan\n.tasks/<slug>/plan.md"]
+    PLAN -->|No: exact fast| TASK["One task JSON\n.tasks/<slug>/task.json"]
+    HUMANPLAN --> PRECHECK{"Strict pre-mortem\nselected?"}
+    PRECHECK -->|No| TASK
     PRECHECK -->|Yes| PREMORTEM["strict-premortem\nSol + DeepSeek"]
     PREMORTEM --> PREVERDICT{"Pre-mortem verdict"}
     PREVERDICT -->|BLOCK| STOP["Stop and resolve the blocker"]
@@ -169,8 +182,7 @@ flowchart TD
     BATCH --> DISPATCH["Dispatch luna-worker"]
     DISPATCH --> WORKER["Bounded package\nallowlist only"]
     WORKER --> RESULT["Worker result\nofk.worker-result.v2"]
-    RESULT --> CHECKS["Commands from task.json"]
-    CHECKS --> FINISH["flow_stage finish\ndiff + inventory + validation"]
+    RESULT --> FINISH["flow_stage finish\ndigest + checks + diff + inventory + validation"]
     FINISH -->|Failure| DEBUG["One hypothesis\nretry with new data"]
     DEBUG --> WORKER
     FINISH -->|Success| INTEGRATE["Integration"]
@@ -223,7 +235,7 @@ python3 -B skills/writing-plans/scripts/flow_stage.py finish \
   --emit .tasks/<slug>/accepted.json
 ```
 
-After integration and the checks, build the handoff with one structured command:
+After `flow_stage.py finish` succeeds, build the handoff with one structured command:
 
 ```bash
 python3 skills/handoff/scripts/update_review_packet.py \
@@ -233,7 +245,8 @@ python3 skills/handoff/scripts/update_review_packet.py \
   --diff .tasks/<slug>/current.diff
 ```
 
-`render_worker_packet.py` and `validate_worker_result.py` are internal parts of
+`flow_stage.py finish` runs the declared checks before producing the final diff,
+inventory, and accepted result. `render_worker_packet.py` and `validate_worker_result.py` are internal parts of
 `flow_stage.py`; the normal flow does not call them separately.
 `skills/handoff/scripts/no_git_diff.py` is used separately for explicitly
 declared UTF-8 files outside Git: it captures their baseline and publishes the

@@ -230,9 +230,9 @@ def _render_package_body(
         + _render_bullets(package["evidence"])
         + "\n\n### Tool Flow\n\n"
         + "After one stage-start bundle, batch the remaining known-independent "
-        + "read-only tool calls. Keep dependent calls, writes, and checks "
-        + "sequential. The stage CLI prepares deterministic context only; it "
-        + "does not execute arbitrary commands. Treat stage-covered repository "
+        + "read-only tool calls. Keep dependent calls, writes, and checks sequential. "
+        + "`flow_stage.py finish` executes the declared checks from the repository "
+        + "root before it builds the final diff and inventory. Treat stage-covered repository "
         + "and task facts as authoritative and do not reread them unless they "
         + "conflict, become stale after a write, or execution resumes.\n"
     )
@@ -267,8 +267,9 @@ def _render_output_contract(contract: Mapping[str, Any], package: Mapping[str, A
         "```json\n"
         + json.dumps(example, ensure_ascii=True, indent=2)
         + "\n```\n\n"
-        "`passed` requires every check to be `pass`; `failed` requires a `fail` or `not_run` check. "
-        "The actual inventory is canonical when it differs from the worker claim, and the validator records a warning.\n\n"
+        "In the normal staged flow, a worker may report `not_run`; `flow_stage.py finish` reruns every "
+        "declared check and replaces that claim with authoritative evidence before acceptance. The actual inventory "
+        "is canonical when it differs from the worker claim, and the validator records a warning.\n\n"
     )
 
 

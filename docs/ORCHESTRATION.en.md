@@ -4,8 +4,9 @@ This document explains the rules in `AGENTS.md` in detail: how a task moves
 from initial discovery to a checked result, who owns each decision, and which
 failures must stop the work.
 
-The main path is intentionally short: one human-readable plan, one JSON task
-contract, one worker with a bounded write scope, and one structured result.
+The main path is intentionally short: one task JSON contract for exact `fast`
+work, or one human-readable plan plus that contract for `guarded` and `strict`,
+one worker with a bounded write scope, and one structured result.
 Additional review is enabled when the risk justifies it or the user explicitly
 requests it.
 
@@ -13,15 +14,16 @@ requests it.
 
 ### `fast`
 
-The default mode for ordinary changes. The worker receives a bounded package,
-does the work, and runs the declared checks. The main flow compares the real
-changes with the worker result, then runs the mandatory Sol Low review through
+The default mode for ordinary changes. A complete `task.json` is sufficient;
+`plan.md` and approval are not required. The worker receives a bounded package
+and does the work. `flow_stage.py finish` reruns the declared checks
+authoritatively, compares the real changes with the worker result, then runs the mandatory Sol Low review through
 `simple-code-reviewer` in wire mode `simple`.
 
 ### `guarded`
 
-For changes that benefit from another perspective. An already-given approval is
-recorded before implementation. After the checks, a group containing Sol High
+For changes that benefit from another perspective. A human `plan.md` and
+already-given approval are recorded before implementation. After finish checks, a group containing Sol High
 and DeepSeek V4 Pro Max runs in wire mode `ordinary`. Its finding returns
 `needs_changes`; a reviewer failure returns `incomplete`.
 
@@ -66,10 +68,12 @@ flowchart TD
     SYNTH --> ANSWER
     KIND -->|Change or failure| DISCOVERY{"Nontrivial task?"}
     DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
-    CHANGE_EXPLORER --> PLAN[".tasks/<slug>/plan.md\nassumptions, scope, checks"]
-    DISCOVERY -->|No| PLAN
-    PLAN --> RISK{"Strict pre-mortem selected?"}
-    RISK -->|No| TASK[".tasks/<slug>/task.json\nidentity, revision, package, checks"]
+    CHANGE_EXPLORER --> PLAN{"Plan required?"}
+    DISCOVERY -->|No: exact fast| PLAN
+    PLAN -->|Yes: guarded/strict| HUMANPLAN[".tasks/<slug>/plan.md\nassumptions, scope, checks"]
+    PLAN -->|No: exact fast| TASK[".tasks/<slug>/task.json\nidentity, revision, package, checks"]
+    HUMANPLAN --> RISK{"Strict pre-mortem selected?"}
+    RISK -->|No| TASK
     RISK -->|Yes| PM["strict-premortem chain\nSol + DeepSeek"]
     PM --> PMV{"PASS / REVISE / BLOCK"}
     PMV -->|REVISE| PLAN
@@ -87,8 +91,7 @@ flowchart TD
     START --> BATCH["Batch independent\nread-only calls"]
     BATCH --> WORK["luna-worker\nreview follows checks"]
     WORK --> RESULT["ofk.worker-result.v2\nactual changed files"]
-    RESULT --> CHECK["Declared checks\nexact exit codes"]
-    CHECK --> FINISH["flow_stage finish\ndiff + inventory + validation"]
+    RESULT --> FINISH["flow_stage finish\ndigest + checks + diff + inventory + validation"]
     FINISH -->|Failure| DEBUG["One hypothesis\nretry with new data"]
     DEBUG --> WORK
     FINISH -->|Success| INTEGRATE["Integration and browser check\nwhen applicable"]
@@ -114,20 +117,22 @@ flowchart TD
     classDef worker fill:#e4f1e8,stroke:#39734a,color:#16202a;
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
-    class PLAN,TASK,START,RESULT,FINISH artifact;
+    class PLAN,HUMANPLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,WORK,DEBUG,INTEGRATE,FIX worker;
     class PM,SOL,PAIRED,GROUP review;
     class STOP stop;
 ```
 
 ## Plan And Task JSON
 
-`plan.md` is the human-facing plan and approval surface. It must state the goal,
-assumptions, included and deferred work, affected files, expected behavior,
-checks, and material risks.
+For `guarded` and `strict`, `plan.md` is the human-facing plan and approval
+surface. It must state the goal, assumptions, included and deferred work,
+affected files, expected behavior, checks, and material risks. Exact bounded
+`fast` work may use only a complete `task.json` and does not require approval.
 
-The approved plan produces one `.tasks/<slug>/task.json`. It contains:
+The plan, when required, produces one `.tasks/<slug>/task.json`; a fast task may
+author that same contract directly. It contains:
 
 - `task_id` and `revision`;
 - the goal and `flow_mode`;
@@ -153,12 +158,13 @@ python3 -B skills/writing-plans/scripts/flow_stage.py start \
   --telemetry .tasks/<slug>/stage.jsonl
 ```
 
-`start` validates the task and package, saves the baseline for allowed files,
-prepares the complete worker instructions, and returns one JSON object with
+`start` validates the task and package, hashes the normalized task object,
+saves the baseline for allowed files, prepares the complete worker instructions,
+and returns one JSON object with
 `cwd`, repository root, branch, `HEAD`, Git status, task, and package.
 
 After that, known-independent read-only operations can be run together.
-Dependent operations, all writes, and checks remain sequential. Facts from the
+Dependent operations and all writes remain sequential. Facts from the
 `start` result are not reread until a write, conflict, or resume makes them
 stale.
 
@@ -173,7 +179,7 @@ package identity, status, claimed files, delivered behavior, checks, warnings,
 assumptions, and residual risks. A failed result must include a structured
 description of the failure.
 
-After the declared commands run, execute:
+After the worker returns, execute:
 
 ```bash
 python3 -B skills/writing-plans/scripts/flow_stage.py finish \
@@ -185,13 +191,19 @@ python3 -B skills/writing-plans/scripts/flow_stage.py finish \
   --emit .tasks/<slug>/accepted.json
 ```
 
-`finish` compares the current state with the baseline, creates the exact diff
-and a NUL-delimited list of real changed files, and validates the result.
+`finish` first requires the same normalized task digest captured by `start`,
+then executes every declared check from the repository root with a fixed
+internal timeout. It records command, identity, exit code, output digests, and
+telemetry evidence. Only after all checks pass does it compare the current
+state with the baseline, create the exact diff and NUL-delimited list of real
+changed files, and validate the result. A failed or timed-out check leaves a
+finish event in telemetry and does not publish `accepted.json`.
 
 The worker's claimed file list is not authoritative. When the mismatch is
 allowed, the computed list is used and a warning is added. An actual write
-outside the allowlist, a path or symlink escape, or a false `passed` status
-blocks acceptance. Unrelated new paths and HEAD movement are advisory telemetry.
+outside the allowlist, a path or symlink escape, a start/finish digest mismatch,
+a failed check, or a false `passed` status blocks acceptance. Unrelated new
+paths and HEAD movement are advisory telemetry.
 
 ## Package Ownership And Retries
 
@@ -270,9 +282,14 @@ copy state cannot be carried forward as evidence for the new state.
 
 Stable policy, tools, schemas, and result formats come before dynamic task and
 diff data. This improves prefix-cache reuse, but the cache remains an
-optimization, not acceptance evidence. Fast needs no magic approval wording;
-guarded and strict record an already-given owner instruction as `APPROVED` or
-`OWNER_OVERRIDE` in the task contract.
+optimization, not acceptance evidence. Fast needs no plan or magic approval
+wording; guarded and strict retain `plan.md` and record an already-given owner
+instruction as `APPROVED` or `OWNER_OVERRIDE` in the task contract.
+
+The contract path determines the repository root when a Git worktree is
+available; the invocation directory is only the fallback. Pi timeout cleanup
+terminates the complete process group and preserves timeout metadata and any
+existing accepted output.
 
 ## Portable Configuration
 

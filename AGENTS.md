@@ -69,15 +69,16 @@
 
 ## Planning And Task Paths
 
-- Code, test, configuration changes, and bug investigations use a concise
+- Guarded and strict code, test, configuration, and bug work use a concise
   `.tasks/<slug>/plan.md` with assumptions, success criteria, scope, checks,
-  and checkboxes. A user override may waive the ceremony.
+  and checkboxes. Exact bounded `fast` work may use only its complete
+  `.tasks/<slug>/task.json`; no plan or approval artifact is required.
 - Map every acceptance criterion to a declared check ID or a deterministic
   evidence location in the plan, result, diff, or review packet. Do not add a
   second evidence schema for that mapping.
-- The human plan produces one `.tasks/<slug>/task.json`; do not create a second
-  approval copy. `flow_mode` defaults to `fast` and is one of `fast`, `guarded`,
-  or `strict`.
+- The human plan, when required, produces one `.tasks/<slug>/task.json`; do not
+  create a second approval copy. `flow_mode` defaults to `fast` and is one of
+  `fast`, `guarded`, or `strict`.
 - `fast` is the normal path: one worker, one structured worker result, the
   declared checks, and the mandatory Sol Low `simple-code-reviewer` lane in
   simple wire mode.
@@ -117,18 +118,21 @@
   Sol owns conflict resolution and integrated-state verification.
 - Use `luna-worker` for normal packages and `luna-fast-worker` only for tightly
   bounded mechanical work. Do not delegate recursively.
-- Every worker reads applicable guidance, edits only its allowlist, runs the
-  declared checks, inspects its diff, and fixes failures caused by its work.
+- Every worker reads applicable guidance, edits only its allowlist, may run
+  local checks, inspects its diff, and fixes failures caused by its work.
+  `flow_stage.py finish` reruns the declared checks authoritatively.
 - Use `skills/writing-plans/scripts/flow_stage.py start` for one deterministic
   context bundle before worker work. After that bundle, batch the remaining
   known-independent read-only tool calls; keep dependent calls, writes, and
   checks sequential. Do not reread stage-covered repository or task facts
   unless they conflict, become stale after a write, or execution resumes. The
-  stage facade does not execute arbitrary commands.
-- Complete the lifecycle as `start -> worker -> declared checks -> finish`.
-  Run `skills/writing-plans/scripts/flow_stage.py finish` only after the checks;
-  it builds the exact diff and NUL-delimited actual inventory and validates the
-  worker result before integration or review.
+  stage facade executes only the checks declared by the task contract.
+- Complete the lifecycle as `start -> worker -> finish`.
+  `skills/writing-plans/scripts/flow_stage.py finish` verifies the start
+  contract digest, executes every declared check from the repository root, and
+  only after successful exit codes builds the exact diff and NUL-delimited
+  actual inventory. A failed or timed-out check records finish telemetry and
+  cannot publish an accepted result.
 - Complete the default explorer prepass before worker dispatch. A worker may
   inspect surrounding code needed for its bounded package, but should not repeat
   an already supplied repository-wide search. Atomic and tightly mechanical
@@ -188,8 +192,9 @@ are represented as structured warnings, `needs_changes`, or `incomplete`.
 
 ## Validation
 
-- Run the repository-declared focused checks exactly as written in `task.json`.
-  Do not report a pass unless the command exits zero.
+- Run the repository-declared focused checks exactly as written in `task.json`;
+  finish records their commands, exit codes, and evidence digests. Do not
+  report a pass unless the authoritative finish command exits zero.
 - The repository manifest remains the names-only inventory and is checked by
   `python3 -B tests/test_manifest.py`.
 - Keep one compact deterministic end-to-end test for task, packet, result,

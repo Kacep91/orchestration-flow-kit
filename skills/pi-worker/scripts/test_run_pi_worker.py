@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -54,8 +55,11 @@ class PiWorkerTests(unittest.TestCase):
         self.fake_pi = self.root / "fake-pi"
         self.fake_pi.write_text(
             f"#!{sys.executable}\n"
-            "import os, pathlib, sys, time\n"
+            "import os, pathlib, subprocess, sys, time\n"
             "pathlib.Path(os.environ['FAKE_PI_LOG']).write_text(' '.join(sys.argv[1:]))\n"
+            "if os.environ.get('FAKE_PI_CHILD_PID'):\n"
+            "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+            "    pathlib.Path(os.environ['FAKE_PI_CHILD_PID']).write_text(str(child.pid))\n"
             "time.sleep(float(os.environ.get('FAKE_PI_SLEEP', '0')))\n"
             "sys.stdout.write(os.environ.get('FAKE_PI_OUTPUT', ''))\n"
             "sys.exit(int(os.environ.get('FAKE_PI_EXIT', '0')))\n",
@@ -161,6 +165,33 @@ class PiWorkerTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
         timed = self.invoke("--timeout", "0.1", output=self.root / "timed.json", env={"FAKE_PI_SLEEP": "1"})
         self.assertNotEqual(timed.returncode, 0)
+
+    def test_timeout_terminates_descendant_process_group_and_preserves_metadata(self) -> None:
+        child_pid_path = self.root / "child.pid"
+        output = self.root / "timed-tree.json"
+        output.write_text('{"old":true}\n', encoding="utf-8")
+        result = self.invoke(
+            "--timeout",
+            "0.5",
+            output=output,
+            env={"FAKE_PI_SLEEP": "1", "FAKE_PI_CHILD_PID": str(child_pid_path)},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output.read_text(encoding="utf-8"), '{"old":true}\n')
+        metadata = json.loads(Path(f"{output}.meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(metadata["status"], "timeout")
+        self.assertIsNone(metadata["exit_code"])
+        self.assertFalse(metadata["output_published"])
+        child_pid = int(child_pid_path.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("Pi timeout left a descendant process alive")
 
 
 if __name__ == "__main__":

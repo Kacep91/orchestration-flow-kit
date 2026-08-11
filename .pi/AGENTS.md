@@ -40,12 +40,13 @@ repository is the active project.
 
 ## Flow Modes
 
-- `fast` is the default. Dispatch one `luna-worker` package, run its declared
-  checks, validate `ofk.worker-result.v2`, and run the mandatory Sol Low
-  `simple-code-reviewer` lane in simple wire mode.
+- `fast` is the default. Exact bounded fast work uses `task.json` without
+  `plan.md` or approval. Dispatch one `luna-worker` package, let `finish`
+  execute its declared checks authoritatively, validate `ofk.worker-result.v2`,
+  and run the mandatory Sol Low `simple-code-reviewer` lane in simple wire mode.
 - `guarded` dispatches the worker and then the saved
   `guarded-code-review` chain for Sol High plus DeepSeek V4 Pro Max in ordinary
-  wire mode.
+  wire mode; guarded and strict retain `plan.md` and recorded approval.
 - `strict` is explicit only. Use `strict-code-review` for Sol High, DeepSeek
   V4 Pro Max, and GLM 5.2 Max in strong wire mode, or `strict-premortem` for the
   separate Sol plus DeepSeek pre-mortem group. Missing external evidence is
@@ -65,9 +66,9 @@ Child roles consume one bounded packet and never delegate.
 
 Run `skills/writing-plans/scripts/flow_stage.py start` once for the stage
 context bundle. After it returns, batch remaining known-independent read-only
-tool calls; dependent calls, writes, and checks remain sequential. Do not reread
+tool calls; dependent calls and writes remain sequential. Do not reread
 stage-covered repository or task facts unless they conflict, become stale after
-a write, or execution resumes. The facade does not execute arbitrary commands.
+a write, or execution resumes. The facade executes only task-declared checks.
 
 Packages may span tightly coupled files. Parallel packages require disjoint
 write scopes and contracts, with one writer per target per wave. Sol verifies
@@ -102,10 +103,13 @@ stage start and finish. Its lower-level `render_worker_packet.py` and
 `skills/code-reviewer/scripts/validate_review_lane_result.py`, remain canonical
 for primitive maintenance and review work.
 
-The complete lifecycle is `start -> worker -> declared checks -> finish`.
-`finish` builds the exact diff and NUL-delimited actual inventory before any
-reviewer packet is prepared. Record check command, identity, exit status, and
-evidence provenance; rerun affected checks after every in-scope write. Keep
+The complete lifecycle is `start -> worker -> finish`.
+`finish` verifies the canonical contract digest, executes every declared check
+from the repository root, and only after success builds the exact diff and
+NUL-delimited actual inventory before any reviewer packet is prepared. A failed
+or timed-out check leaves finish telemetry and cannot publish accepted output.
+Record check command, identity, exit status, and evidence provenance; rerun
+affected checks after every in-scope write. Keep
 stable role policy and schemas before dynamic task and diff content for
 cache-prefix hygiene. Fast dispatch has no magic approval wording; guarded and
 strict record an already-given owner instruction as `APPROVED` or

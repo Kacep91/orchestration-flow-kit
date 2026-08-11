@@ -7,10 +7,12 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 from typing import Any, Mapping
@@ -30,6 +32,9 @@ import validate_worker_result  # noqa: E402
 
 SCHEMA = "ofk.stage-context.v1"
 TELEMETRY_SCHEMA = "ofk.stage-telemetry.v1"
+CHECK_TIMEOUT_SECONDS = 1200.0
+CHECK_TERMINATION_GRACE_SECONDS = 0.5
+CHECK_OUTPUT_EXCERPT_BYTES = 4096
 BATCHING_POLICY = {
     "after_start": "Batch remaining known-independent read-only tool calls after one stage-start bundle.",
     "sequential": ["dependent calls", "writes", "checks"],
@@ -153,8 +158,8 @@ def _relative_artifact_paths(values: list[str], repository_root: Path) -> set[st
     return paths
 
 
-def _start_repository_snapshot(
-    telemetry_path: Path, task_id: str, package_id: str, stage: str
+def _start_event(
+    telemetry_path: Path, task_id: str, revision: int, package_id: str, stage: str
 ) -> Mapping[str, Any] | None:
     if not telemetry_path.is_file():
         return None
@@ -173,18 +178,25 @@ def _start_repository_snapshot(
             isinstance(event, dict)
             and event.get("event") == "start"
             and event.get("task_id") == task_id
+            and event.get("revision") == revision
             and event.get("package_id") == package_id
             and event.get("stage") == stage
         ):
-            repository = event.get("repository")
-            if not isinstance(repository, dict):
-                return None
-            snapshot = dict(repository)
-            artifacts = event.get("artifacts")
-            if isinstance(artifacts, dict):
-                snapshot["_artifacts"] = artifacts
-            return snapshot
+            return event
     return None
+
+
+def _start_repository_snapshot(event: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    if not isinstance(event, Mapping):
+        return None
+    repository = event.get("repository")
+    if not isinstance(repository, Mapping):
+        return None
+    snapshot = dict(repository)
+    artifacts = event.get("artifacts")
+    if isinstance(artifacts, Mapping):
+        snapshot["_artifacts"] = dict(artifacts)
+    return snapshot
 
 
 def _foreign_change_report(
@@ -271,6 +283,143 @@ def _append_telemetry(path: Path, event: Mapping[str, Any]) -> None:
         raise StageError(f"cannot append telemetry: {path}") from exc
 
 
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Stop a timed-out check and any descendants it started."""
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+
+    try:
+        process.wait(timeout=CHECK_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait()
+    except OSError:
+        pass
+
+
+def _check_evidence(
+    task_id: str,
+    revision: int,
+    package_id: str,
+    check_id: str,
+    command: str,
+    exit_code: int | None,
+    stdout: bytes,
+    stderr: bytes,
+    telemetry_path: Path,
+    *,
+    timed_out: bool = False,
+    error: str | None = None,
+) -> str:
+    fields = [
+        f"task_id={task_id}",
+        f"revision={revision}",
+        f"package_id={package_id}",
+        f"check_id={check_id}",
+        f"command={command!r}",
+        f"exit_code={exit_code!r}",
+        f"stdout_sha256={hashlib.sha256(stdout).hexdigest()}",
+        f"stderr_sha256={hashlib.sha256(stderr).hexdigest()}",
+        f"telemetry={telemetry_path}",
+    ]
+    if timed_out:
+        fields.append("timed_out=True")
+    if error is not None:
+        fields.append(f"error={error!r}")
+    return "; ".join(fields)
+
+
+def _output_excerpt(value: bytes) -> tuple[str, bool]:
+    truncated = len(value) > CHECK_OUTPUT_EXCERPT_BYTES
+    excerpt = value[-CHECK_OUTPUT_EXCERPT_BYTES:] if truncated else value
+    return excerpt.decode("utf-8", errors="replace"), truncated
+
+
+def _run_declared_check(
+    command: str,
+    repository_root: Path,
+) -> tuple[int | None, str, bytes, bytes, bool, str | None]:
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=repository_root,
+            shell=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=CHECK_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            _terminate_process_group(process)
+            captured_stdout, captured_stderr = process.communicate()
+            stdout = captured_stdout or os.fsencode(exc.stdout or b"")
+            stderr = captured_stderr or os.fsencode(exc.stderr or b"")
+            return None, "fail", stdout, stderr, True, "declared check timed out"
+        exit_code = process.returncode
+        status = "pass" if exit_code == 0 else "fail"
+        return exit_code, status, stdout, stderr, False, None
+    except OSError as exc:
+        return None, "fail", b"", b"", False, str(exc)
+    finally:
+        if process is not None and process.poll() is None:
+            _terminate_process_group(process)
+
+
+def _execute_declared_checks(
+    contract: Mapping[str, Any], package: Mapping[str, Any], repository_root: Path, telemetry_path: Path
+) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    for entry in package["validation"]:
+        check_id = entry["id"]
+        command = entry["command"]
+        exit_code, status, stdout, stderr, timed_out, error = _run_declared_check(
+            command, repository_root
+        )
+        evidence = _check_evidence(
+            contract["task_id"],
+            contract["revision"],
+            package["id"],
+            check_id,
+            command,
+            exit_code,
+            stdout,
+            stderr,
+            telemetry_path,
+            timed_out=timed_out,
+            error=error,
+        )
+        stdout_excerpt, stdout_truncated = _output_excerpt(stdout)
+        stderr_excerpt, stderr_truncated = _output_excerpt(stderr)
+        checks.append(
+            {
+                "id": check_id,
+                "command": command,
+                "status": status,
+                "exit_code": exit_code,
+                "timed_out": timed_out,
+                "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+                "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
+                "stdout_excerpt": stdout_excerpt,
+                "stderr_excerpt": stderr_excerpt,
+                "stdout_truncated": stdout_truncated,
+                "stderr_truncated": stderr_truncated,
+                "evidence": evidence,
+                **({"error": error} if error is not None else {}),
+            }
+        )
+    return checks
+
+
 def _base_bundle(
     command: str,
     stage: str,
@@ -279,6 +428,7 @@ def _base_bundle(
     package: Mapping[str, Any],
     telemetry_path: Path,
     repository: Mapping[str, Any],
+    contract_digest: str,
 ) -> dict[str, Any]:
     return {
         "schema": SCHEMA,
@@ -288,6 +438,7 @@ def _base_bundle(
         "revision": contract["revision"],
         "package_id": package["id"],
         "flow_mode": contract["flow_mode"],
+        "contract_digest": contract_digest,
         "status": "completed",
         "context": {
             "repository": dict(repository),
@@ -316,6 +467,7 @@ def start_stage(
     repository_root = Path(repository["root"])
     with _working_directory(repository_root):
         contract, package = _load_context(contract_path, package_id)
+    digest = task_contract.contract_digest(contract)
     artifacts = {
         "baseline": baseline_path,
         "packet": packet_path,
@@ -337,6 +489,7 @@ def start_stage(
         "task_id": contract["task_id"],
         "revision": contract["revision"],
         "package_id": package["id"],
+        "contract_digest": digest,
         "repository": {
             "available": repository["available"],
             "branch": repository["branch"],
@@ -348,7 +501,7 @@ def start_stage(
     _append_telemetry(telemetry_path, event)
 
     bundle = _base_bundle(
-        "start", stage, contract_path, contract, package, telemetry_path, repository
+        "start", stage, contract_path, contract, package, telemetry_path, repository, digest
     )
     bundle["artifacts"] = {
         "baseline": _path_key(baseline_path),
@@ -374,7 +527,7 @@ def finish_stage(
     emit_path: Path | None = None,
     stage: str = "implement",
 ) -> dict[str, Any]:
-    """Build artifacts and validate the worker result in dependency order."""
+    """Run authoritative checks, then build and validate stage artifacts."""
 
     contract_path = contract_path.resolve()
     stage = _required_stage(stage)
@@ -382,6 +535,7 @@ def finish_stage(
     repository_root = Path(repository["root"])
     with _working_directory(repository_root):
         contract, package = _load_context(contract_path, package_id)
+    digest = task_contract.contract_digest(contract)
     artifacts = {
         "baseline": baseline_path,
         "diff": diff_path,
@@ -392,9 +546,21 @@ def finish_stage(
     if emit_path is not None:
         artifacts["accepted_result"] = emit_path
     targets = package["scope"]["write_allowlist"]
-    start_repository = _start_repository_snapshot(
-        telemetry_path, contract["task_id"], package["id"], stage
+    start_event = _start_event(
+        telemetry_path, contract["task_id"], contract["revision"], package["id"], stage
     )
+    if start_event is None:
+        raise StageError(
+            "stage start event not found for "
+            f"task={contract['task_id']} package={package['id']} stage={stage}"
+        )
+    started_digest = start_event.get("contract_digest")
+    if started_digest != digest:
+        raise StageError(
+            "contract digest mismatch: "
+            f"start={started_digest!r} finish={digest!r}"
+        )
+    start_repository = _start_repository_snapshot(start_event)
     artifact_paths = [
         str(baseline_path),
         str(diff_path),
@@ -409,18 +575,53 @@ def finish_stage(
         and isinstance(start_repository.get("_artifacts"), dict)
     ):
         artifact_paths.extend(start_repository["_artifacts"].values())
+    with _working_directory(repository_root):
+        _ensure_distinct_artifacts(contract_path, package, artifacts)
+        check_results = _execute_declared_checks(
+            contract, package, repository_root, telemetry_path
+        )
+    repository = _repository_context(contract_path)
     foreign_changes = _foreign_change_report(
         repository,
         start_repository,
         package,
         artifact_paths,
     )
+    failed_checks = [check for check in check_results if check["status"] != "pass"]
+    if failed_checks:
+        event = {
+            "schema": TELEMETRY_SCHEMA,
+            "event": "finish",
+            "stage": stage,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "status": "failed",
+            "task_id": contract["task_id"],
+            "revision": contract["revision"],
+            "package_id": package["id"],
+            "contract_digest": digest,
+            "result_status": "failed",
+            "checks": check_results,
+            "failed_checks": [check["id"] for check in failed_checks],
+            "foreign_changes": foreign_changes,
+            "accepted_result_published": False,
+        }
+        _append_telemetry(telemetry_path, event)
+        failed_ids = ", ".join(check["id"] for check in failed_checks)
+        raise StageError(f"declared check(s) failed or timed out: {failed_ids}")
+
+    authoritative_checks = [
+        {"id": check["id"], "status": "pass", "evidence": check["evidence"]}
+        for check in check_results
+    ]
     with _working_directory(repository_root):
-        _ensure_distinct_artifacts(contract_path, package, artifacts)
         no_git_diff.build_diff(targets, baseline_path, diff_path)
         no_git_diff.build_changed_files(targets, baseline_path, actual_files0_path)
         normalized = validate_worker_result.validate_result(
-            contract_path, result_path, package_id, actual_files0_path
+            contract_path,
+            result_path,
+            package_id,
+            actual_files0_path,
+            authoritative_checks=authoritative_checks,
         )
     if emit_path is not None:
         validate_worker_result._atomic_emit(emit_path, normalized)
@@ -434,9 +635,12 @@ def finish_stage(
         "task_id": contract["task_id"],
         "revision": contract["revision"],
         "package_id": package["id"],
+        "contract_digest": digest,
         "result_status": normalized["status"],
+        "checks": check_results,
         "actual_changed_files": normalized["actual_changed_files"],
         "foreign_changes": foreign_changes,
+        "accepted_result_published": emit_path is not None,
         "artifacts": {
             "diff": _path_key(diff_path),
             "actual_files0": _path_key(actual_files0_path),
@@ -446,7 +650,7 @@ def finish_stage(
     _append_telemetry(telemetry_path, event)
 
     bundle = _base_bundle(
-        "finish", stage, contract_path, contract, package, telemetry_path, repository
+        "finish", stage, contract_path, contract, package, telemetry_path, repository, digest
     )
     bundle["result_status"] = normalized["status"]
     bundle["foreign_changes"] = foreign_changes

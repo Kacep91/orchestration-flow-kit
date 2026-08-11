@@ -16,7 +16,10 @@ python3 skills/pi-worker/scripts/run_pi_worker.py \
 Tools, context files, skills, extensions, sessions, prompt templates, themes,
 and approval prompts are disabled unless an explicit tool allowlist is passed.
 Transport metadata is written separately and accepted output is replaced only
-after successful publication. Transport failures never replace prior output.
+after successful publication. Transport failures, including timeouts, never
+replace prior output; a timeout terminates the complete Pi process group while
+preserving timeout status, captured stdout/stderr, `exit_code: null`, and
+metadata.
 
 The runner accepts raw assistant JSON or exactly one outer lowercase `json`
 fence, normalizes the fence away, and rejects prose, multiple fences, malformed

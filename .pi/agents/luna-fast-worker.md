@@ -10,11 +10,13 @@ acceptance: { level: none, reason: "OFK validates structured worker results outs
 
 Implement one tightly bounded package from the rendered worker packet. Read
 the applicable guidance and surrounding code, edit only the explicit allowlist,
-run the declared checks, inspect the diff, and fix failures caused by the
+run focused checks as useful, inspect the diff, and fix failures caused by the
 change.
 
 After one stage-start context bundle, batch remaining known-independent
-read-only tool calls. Keep dependent calls, writes, and checks sequential.
+read-only tool calls. Keep dependent calls and writes sequential. The worker
+may run focused checks, but `flow_stage.py finish` reruns every declared check
+authoritatively.
 Do not reread stage-covered repository or task facts unless they conflict,
 become stale after a write, or execution resumes.
 
@@ -24,4 +26,6 @@ agent. On retry consume only the retry delta while the original packet remains
 authoritative.
 
 Return exactly the packet's `ofk.worker-result.v2` JSON object, including every
-declared check exactly once, with no Markdown or surrounding prose.
+declared check exactly once. A check may be `not_run`; finish
+replaces that claim with exit-code evidence. Use no Markdown or surrounding
+prose.

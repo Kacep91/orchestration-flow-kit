@@ -354,7 +354,11 @@ def _normalize_result(
         result["unrelated_failures"], "unrelated_failures", allow_empty=True
     )
 
-    failed_ids = {check_id for check_id, check in checks_by_id.items() if check["status"] in {"fail", "not_run"}}
+    failed_ids = {
+        check_id
+        for check_id, check in checks_by_id.items()
+        if check["status"] in {"fail", "not_run"}
+    }
     if status == "passed":
         if failed_ids:
             raise ResultError("passed result requires every check to pass")
@@ -392,6 +396,8 @@ def validate_result(
     result_path: Path,
     expected_package_id: str,
     actual_changed_files0: Path | None = None,
+    *,
+    authoritative_checks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Load and validate one result against the orchestrator-selected package."""
 
@@ -404,6 +410,9 @@ def validate_result(
     except ContractError as exc:
         raise ResultError(str(exc)) from exc
     result = _load_result(result_path)
+    if authoritative_checks is not None:
+        result = dict(result)
+        result["checks"] = authoritative_checks
     normalized = _normalize_result(result, contract, package)
     if actual_changed_files0 is None:
         raise ResultError("--actual-changed-files0 is required")

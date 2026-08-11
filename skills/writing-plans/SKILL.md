@@ -5,21 +5,25 @@ description: Create compact task plans and deterministic worker packets.
 
 # Writing Plans
 
-Use `.tasks/<slug>/plan.md` for code, test, configuration, and bug changes.
-The plan records assumptions, success criteria, exact scope, checks, and
-checkboxes. A current-turn owner override may waive planning and approval
+Use `.tasks/<slug>/plan.md` for guarded and strict code, test, configuration,
+and bug changes. Exact bounded `fast` work may start from one complete
+`.tasks/<slug>/task.json`; it needs no `plan.md` or approval artifact. When a
+plan is used, it records assumptions, success criteria, exact scope, checks,
+and checkboxes. A current-turn owner override may waive planning and approval
 ceremony, but the waiver is recorded as `OWNER_OVERRIDE` rather than `PASS`.
 
 ## One Task JSON
 
-Derive one `.tasks/<slug>/task.json` from the human plan. It contains the task
-identity, revision, goal, package allowlist, declared checks, and optional
-`flow_mode`. The default is `fast`; the only modes are `fast`, `guarded`, and
-`strict`. Do not create an approved-contract clone or compare two contract
-documents.
+Derive one `.tasks/<slug>/task.json` from the human plan when a plan is
+required, or author that complete contract directly for exact bounded `fast`
+work. It contains the task identity, revision, goal, package allowlist,
+declared checks, and optional `flow_mode`. The default is `fast`; the only
+modes are `fast`, `guarded`, and `strict`. Do not create an approved-contract
+clone or compare two contract documents.
 
-`fast` runs the worker, canonical worker-result validation, checks, and the
-mandatory Sol Low `simple-code-reviewer` lane in simple wire mode. `guarded`
+`fast` runs the worker, canonical worker-result validation, authoritative checks
+in `flow_stage.py finish`, and the mandatory Sol Low `simple-code-reviewer` lane
+in simple wire mode. `guarded`
 runs Sol High plus DeepSeek V4 Pro Max in ordinary wire mode. `strict` is
 reserved for an explicit request and runs Sol High, DeepSeek V4 Pro Max, and
 GLM 5.2 Max in strong wire mode, while strict pre-mortem remains a separate Sol
@@ -65,10 +69,12 @@ worker prompt, register the named logical stage, and emit one JSON bundle. After
 that bundle, batch remaining known-independent read-only tool calls. Do not
 reread stage-covered facts unless they conflict, become stale after a write, or
 execution resumes. Dependent calls, writes, and checks remain sequential. The
-facade does not execute arbitrary commands.
+facade executes only the checks declared by the task contract.
 
-Finish with `flow_stage.py finish` to build the exact diff and NUL-delimited
-inventory and validate the worker result through the existing modules.
+Finish with `flow_stage.py finish` to verify the normalized task digest, execute
+the declared checks from the repository root, and only then build the exact diff
+and NUL-delimited inventory and validate the worker result. Failed or timed-out
+checks leave finish telemetry and cannot publish an accepted result.
 
 ## Validation Provenance
 
@@ -76,9 +82,9 @@ Each check evidence entry names the exact command, task/revision/package
 identity, exit status, and its evidence location. After any in-scope write,
 rerun affected checks instead of carrying forward a stale pass. Keep stable
 policy, tools, schemas, and output contracts before dynamic task, diff, and
-evidence content for cache-prefix hygiene. Fast needs no magic approval
-wording; guarded and strict record an already-given owner instruction in the
-task contract as `APPROVED` or `OWNER_OVERRIDE`.
+evidence content for cache-prefix hygiene. Fast needs no plan or magic approval
+wording; guarded and strict retain `plan.md` and record an already-given owner
+instruction in the task contract as `APPROVED` or `OWNER_OVERRIDE`.
 
 ## Evidence
 

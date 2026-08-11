@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -169,7 +170,7 @@ def _validate_posix_path(value: Any, field: str, *, absolute: bool | None) -> st
 def _repository_root(contract_path: Path) -> Path:
     """Use the contract's worktree when discoverable, otherwise the cwd."""
 
-    starts = [Path.cwd(), contract_path.parent]
+    starts = [contract_path.parent, Path.cwd()]
     for start in starts:
         current = start.resolve()
         for candidate in (current, *current.parents):
@@ -367,6 +368,11 @@ def _normalize_task(value: Mapping[str, Any], repository_root: Path) -> dict[str
     checks_value = value.get("checks", package_value.get("checks"))
     if not isinstance(checks_value, list) or not checks_value:
         raise ContractError("task.checks must be a non-empty list")
+    if "flow_mode" in value and value["flow_mode"] is None:
+        raise ContractError("task.flow_mode must be fast, guarded, or strict")
+    flow_mode = _flow_mode(value.get("flow_mode"))
+    default_read_context = ["AGENTS.md"] if flow_mode == "fast" else [".tasks/plan.md"]
+    default_evidence = ["task.json"] if flow_mode == "fast" else ["task.json and plan.md"]
     package = {
         "id": package_value["id"],
         "owner": package_value["owner"],
@@ -375,18 +381,15 @@ def _normalize_task(value: Mapping[str, Any], repository_root: Path) -> dict[str
             "scope",
             {
                 "write_allowlist": package_value["write_allowlist"],
-                "read_context": [".tasks/plan.md"],
+                "read_context": default_read_context,
                 "non_scope": ["new infrastructure"],
             },
         ),
         "contracts": package_value.get("contracts", [value["goal"]]),
         "steps": package_value.get("steps", ["Implement the task", "Run the declared checks"]),
-        "evidence": package_value.get("evidence", ["task.json and plan.md"]),
+        "evidence": package_value.get("evidence", default_evidence),
         "validation": package_value.get("validation", checks_value),
     }
-    if "flow_mode" in value and value["flow_mode"] is None:
-        raise ContractError("task.flow_mode must be fast, guarded, or strict")
-    flow_mode = _flow_mode(value.get("flow_mode"))
     approval = value.get("approval")
     if flow_mode != "fast":
         approval = _required_string(approval, "task.approval")
@@ -430,7 +433,7 @@ def _normalize_criteria(value: Any) -> list[dict[str, str]]:
 def load_contract(path: str | os.PathLike[str]) -> dict[str, Any]:
     """Load, validate, and normalize a task contract JSON file."""
 
-    contract_path = Path(path)
+    contract_path = Path(path).expanduser().resolve()
     try:
         with contract_path.open("r", encoding="utf-8") as stream:
             value = json.load(
@@ -453,6 +456,18 @@ def load_contract(path: str | os.PathLike[str]) -> dict[str, Any]:
     return _normalize_contract(value, _repository_root(contract_path))
 
 
+def contract_digest(contract: Mapping[str, Any]) -> str:
+    """Return the stable digest of one normalized task contract."""
+
+    canonical = json.dumps(
+        contract,
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def find_package(contract: Mapping[str, Any], package_id: str) -> dict[str, Any]:
     """Return the uniquely identified normalized package from a contract."""
 
@@ -468,6 +483,7 @@ def find_package(contract: Mapping[str, Any], package_id: str) -> dict[str, Any]
 
 __all__ = [
     "ContractError",
+    "contract_digest",
     "find_package",
     "load_contract",
     "FLOW_MODES",

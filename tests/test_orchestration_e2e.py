@@ -51,7 +51,7 @@ class OrchestrationLifecycleTests(unittest.TestCase):
                     "owner": "luna-worker",
                     "write_allowlist": ["README.md"],
                 },
-                "checks": [{"id": "C1", "command": "python3 -B -m unittest"}],
+                "checks": [{"id": "C1", "command": "python3 -B -c 'pass'"}],
             }
             task_path.write_text(json.dumps(task), encoding="utf-8")
             (root / "README.md").write_text("before\n", encoding="utf-8")

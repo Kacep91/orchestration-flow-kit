@@ -279,6 +279,43 @@ class TaskContractTests(unittest.TestCase):
             (outside / "file.py").unlink(missing_ok=True)
             outside.rmdir()
 
+    def test_contract_worktree_is_preferred_over_invocation_cwd(self) -> None:
+        outside = Path(self.temp_dir.name).parent / f"task-contract-root-outside-{os.getpid()}"
+        outside.mkdir()
+        invocation_root = self.root / "invocation"
+        invocation_root.mkdir()
+        (self.root / ".git").mkdir()
+        (invocation_root / ".git").mkdir()
+        try:
+            os.symlink(outside, self.root / "escape")
+            package = self.package("P1")
+            package["scope"] = dict(package["scope"])  # type: ignore[arg-type]
+            package["scope"]["write_allowlist"] = ["escape/file.py"]  # type: ignore[index]
+            value = self.payload()
+            value["packages"] = [package]
+            self.write_payload(value)
+            previous = Path.cwd()
+            os.chdir(invocation_root)
+            try:
+                with self.assertRaisesRegex(contract.ContractError, "under the repository root"):
+                    contract.load_contract(self.path)
+            finally:
+                os.chdir(previous)
+        finally:
+            (self.root / "escape").unlink(missing_ok=True)
+            (self.root / ".git").rmdir()
+            (invocation_root / ".git").rmdir()
+            invocation_root.rmdir()
+            outside.rmdir()
+
+    def test_contract_digest_uses_normalized_task_content(self) -> None:
+        loaded = self.load()
+        reordered = json.loads(json.dumps(loaded, sort_keys=True))
+        self.assertEqual(contract.contract_digest(loaded), contract.contract_digest(reordered))
+        changed = json.loads(json.dumps(loaded))
+        changed["goal"] = "a different goal"
+        self.assertNotEqual(contract.contract_digest(loaded), contract.contract_digest(changed))
+
     def test_find_package_requires_one_valid_match(self) -> None:
         loaded = self.load()
         self.assertEqual(contract.find_package(loaded, "P2")["owner"], "luna-fast-worker")

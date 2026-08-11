@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from typing import Any
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 DEFAULT_TIMEOUT = 1200.0
+PROCESS_GROUP_GRACE_SECONDS = 0.5
 
 EXIT_SUCCESS = 0
 EXIT_USAGE = 2
@@ -445,6 +447,28 @@ def _acquire_lock(output: Path):
     return lock_file
 
 
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Terminate Pi and descendants without changing the timeout contract."""
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+
+    try:
+        process.wait(timeout=PROCESS_GROUP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait()
+    except OSError:
+        pass
+
+
 def _run(args: argparse.Namespace, cwd: Path, task_file: Path, output: Path) -> tuple[int, dict[str, Any], bytes]:
     command = build_command(args, task_file)
     started_at = _timestamp()
@@ -482,39 +506,43 @@ def _run(args: argparse.Namespace, cwd: Path, task_file: Path, output: Path) -> 
 
     try:
         try:
-            completed = subprocess.run(
+            process = subprocess.Popen(
                 command,
                 cwd=cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                timeout=args.timeout,
-                check=False,
+                start_new_session=True,
             )
-            stdout = _as_bytes(completed.stdout)
-            stderr = _as_bytes(completed.stderr)
-            exit_code = completed.returncode
-            if exit_code != 0:
-                status = "nonzero_exit"
-                error = f"Pi exited with code {exit_code}"
-            elif not stdout.strip():
-                status = "empty_output"
-                error = "Pi returned empty output"
-            else:
-                try:
-                    stdout, native_metadata = _parse_json_output(stdout)
-                    status = "success"
-                except _PiOutputError as exc:
-                    native_metadata = exc.native_metadata
-                    status = exc.status
-                    error = str(exc)
-                except ValueError as exc:
-                    status = "invalid_output"
-                    error = str(exc)
-        except subprocess.TimeoutExpired as exc:
-            stdout = _as_bytes(exc.stdout)
-            stderr = _as_bytes(exc.stderr)
-            status = "timeout"
-            error = f"Pi exceeded timeout of {args.timeout:g} seconds"
+            try:
+                process_stdout, process_stderr = process.communicate(timeout=args.timeout)
+                stdout = _as_bytes(process_stdout)
+                stderr = _as_bytes(process_stderr)
+                exit_code = process.returncode
+                if exit_code != 0:
+                    status = "nonzero_exit"
+                    error = f"Pi exited with code {exit_code}"
+                elif not stdout.strip():
+                    status = "empty_output"
+                    error = "Pi returned empty output"
+                else:
+                    try:
+                        stdout, native_metadata = _parse_json_output(stdout)
+                        status = "success"
+                    except _PiOutputError as exc:
+                        native_metadata = exc.native_metadata
+                        status = exc.status
+                        error = str(exc)
+                    except ValueError as exc:
+                        status = "invalid_output"
+                        error = str(exc)
+            except subprocess.TimeoutExpired as exc:
+                _terminate_process_group(process)
+                process_stdout, process_stderr = process.communicate()
+                stdout = _as_bytes(process_stdout) or _as_bytes(exc.stdout)
+                stderr = _as_bytes(process_stderr) or _as_bytes(exc.stderr)
+                exit_code = None
+                status = "timeout"
+                error = f"Pi exceeded timeout of {args.timeout:g} seconds"
         except OSError as exc:
             status = "spawn_error"
             error = str(exc)

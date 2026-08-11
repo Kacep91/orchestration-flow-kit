@@ -61,6 +61,9 @@ class WorkerPacketTests(unittest.TestCase):
         self.assertIn("batch the remaining known-independent read-only tool calls", packet)
         self.assertIn("dependent calls, writes, and checks sequential", packet)
         self.assertIn("do not reread them", packet)
+        self.assertIn("- task.json", packet)
+        self.assertIn("flow_stage.py finish` reruns every declared check", packet)
+        self.assertNotIn(".tasks/plan.md", packet)
         self.assertNotIn("approved-contract", packet)
 
     def test_flow_mode_is_carried_without_review_ceremony(self) -> None:

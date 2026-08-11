@@ -42,6 +42,15 @@ owned sections come from the task JSON, accepted result, and diff; task-specific
 context is supplied separately. The updater preserves the file's structure and
 unchanged sections and publishes the update atomically.
 
+The lifecycle is mode-sensitive: a `fast` task uses its complete `task.json`
+without `plan.md` or a separate approval artifact, while `guarded` and `strict`
+tasks retain their human plan and approval requirements. `flow_stage.py finish`
+binds the stage to the canonical normalized-task digest, executes every declared
+check from the repository root with its fixed internal timeout, and records the
+command, exit code, output hashes, and telemetry before it computes the final
+diff and inventory. A failed or timed-out check leaves finish telemetry and does
+not publish an accepted result.
+
 ## The Exact Review Boundary
 
 The reviewer starts with the diff but is not limited to it. The target is the
@@ -120,8 +129,12 @@ warnings, `needs_changes`, or `incomplete`; they do not remove these boundaries.
 ## Check Evidence
 
 For every check, record the exact command, `task/revision/package`, exit code,
-and evidence location. After a file changes, rerun every affected check; an old
-successful result is no longer evidence for the current state.
+and evidence location. The worker may report a declared check as `not_run`;
+only the authoritative finish execution can replace that report with
+passing evidence. After a file changes, rerun every affected check; an old
+successful result is no longer evidence for the current state. A missing stage
+start and a digest mismatch are distinct failures, and neither permits final
+inventory or accepted-result publication.
 
 Keep stable policy, tools, schemas, and result formats earlier in the context
 than dynamic task and diff data. This improves prefix-cache reuse, but cache

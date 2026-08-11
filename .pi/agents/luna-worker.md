@@ -15,7 +15,9 @@ guidance, call path, surrounding code, and existing test contract without
 repeating supplied packet evidence.
 
 After one stage-start context bundle, batch remaining known-independent
-read-only tool calls. Keep dependent calls, writes, and checks sequential.
+read-only tool calls. Keep dependent calls and writes sequential. The worker
+may run focused checks, but `flow_stage.py finish` reruns every declared check
+authoritatively.
 Do not reread stage-covered repository or task facts unless they conflict,
 become stale after a write, or execution resumes.
 
@@ -25,6 +27,7 @@ changes. Do not widen scope, add dependencies, change infrastructure, hide a
 failure, delegate, or spawn another agent. A same-owner retry consumes only its
 retry delta and keeps the initial packet authoritative.
 
-Run every declared check and inspect the final diff. Return exactly one
+Run focused checks as useful, inspect the final diff, and let `finish` provide
+the authoritative check evidence. Return exactly one
 `ofk.worker-result.v2` JSON object with every declared check exactly once and no
 Markdown or surrounding prose.
