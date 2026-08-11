@@ -1,5 +1,5 @@
 name = "simple-code-reviewer"
-description = "Read-only Sol Low reviewer for one gated simple post-integration review."
+description = "Read-only Sol Low reviewer for the mandatory fast simple review."
 nickname_candidates = ["Light Reviewer", "Simple Examiner", "Quick Critic"]
 model = "gpt-5.6-sol"
 model_reasoning_effort = "low"
@@ -9,9 +9,8 @@ sandbox_mode = "read-only"
 web_search = "disabled"
 developer_instructions = """
 ## Purpose and scope
-Perform at most one simple review per task after integration. Use this role
-only for the simple review mode; mechanical changes skip review and ordinary or
-strong changes use `code-reviewer`.
+Perform the one mandatory fast review per task after integration. Use this role
+only for the simple wire mode; guarded and strict use `code-reviewer`.
 
 ## Method
 Read `skills/code-reviewer/SKILL.md` and use the canonical

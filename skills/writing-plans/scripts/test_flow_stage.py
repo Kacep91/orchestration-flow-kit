@@ -193,7 +193,7 @@ class FlowStageTests(unittest.TestCase):
         self.assertIn("README.md", repository["dirty_paths"])
         self.assertEqual(bundle["stage"], "specify")
 
-    def test_finish_rejects_new_foreign_worktree_paths_but_keeps_baseline_paths(self) -> None:
+    def test_finish_reports_new_foreign_worktree_paths_as_advisory(self) -> None:
         process = subprocess.run(
             ["git", "init", "-q"],
             cwd=self.root,
@@ -228,17 +228,115 @@ class FlowStageTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        with self.assertRaisesRegex(flow_stage.StageError, "new foreign worktree changes"):
-            flow_stage.finish_stage(
-                self.contract,
-                "P1",
-                self.baseline,
-                self.diff,
-                self.actual,
-                self.result,
-                self.telemetry,
-                self.accepted,
+        bundle = flow_stage.finish_stage(
+            self.contract,
+            "P1",
+            self.baseline,
+            self.diff,
+            self.actual,
+            self.result,
+            self.telemetry,
+            self.accepted,
+        )
+        self.assertEqual(bundle["result_status"], "passed")
+        self.assertTrue(bundle["foreign_changes"]["advisory"])
+        self.assertEqual(bundle["foreign_changes"]["new_paths"], ["new-foreign.txt"])
+        events = [json.loads(line) for line in self.telemetry.read_text().splitlines()]
+        self.assertEqual(events[-1]["foreign_changes"]["new_paths"], ["new-foreign.txt"])
+
+    def test_finish_reports_head_movement_as_advisory(self) -> None:
+        process = subprocess.run(
+            ["git", "init", "-q"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        for name, value in (("user.email", "test@example.com"), ("user.name", "Test")):
+            process = subprocess.run(
+                ["git", "config", name, value],
+                cwd=self.root,
+                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
+            self.assertEqual(process.returncode, 0, process.stderr)
+        process = subprocess.run(
+            ["git", "add", "README.md"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        process = subprocess.run(
+            ["git", "commit", "-qm", "baseline"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        (self.root / "foreign-commit.txt").write_text("foreign\n", encoding="utf-8")
+        process = subprocess.run(
+            ["git", "add", "foreign-commit.txt"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        process = subprocess.run(
+            ["git", "commit", "-qm", "foreign"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.result.write_text(
+            json.dumps(
+                {
+                    "schema": "ofk.worker-result.v2",
+                    "task_id": "stage-test",
+                    "revision": 1,
+                    "package_id": "P1",
+                    "status": "passed",
+                    "actual_changed_files": [],
+                    "delivered_behavior": "no package target changed",
+                    "checks": [{"id": "C1", "status": "pass", "evidence": "passed"}],
+                    "assumptions": [],
+                    "residual_risks": [],
+                    "unrelated_failures": [],
+                    "warnings": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        bundle = flow_stage.finish_stage(
+            self.contract,
+            "P1",
+            self.baseline,
+            self.diff,
+            self.actual,
+            self.result,
+            self.telemetry,
+            self.accepted,
+        )
+        self.assertTrue(bundle["foreign_changes"]["advisory"])
+        self.assertTrue(bundle["foreign_changes"]["head_moved"])
+        self.assertEqual(bundle["foreign_changes"]["new_paths"], [])
 
 
 if __name__ == "__main__":

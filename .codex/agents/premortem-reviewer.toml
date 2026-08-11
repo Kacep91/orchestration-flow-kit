@@ -51,8 +51,9 @@ lane, with no Markdown fences or surrounding prose. The orchestrator runs the
 deterministic report and group validator. A complete paired `PASS` permits
 final-plan preparation only; it does not authorize packet rendering, worker
 dispatch, state-changing tests, or implementation.
-After the final-plan approval summary, explicit user `Approval: APPROVED` is
-required before those actions. `REVISE` requires a corrected plan without
+After the final-plan approval summary, an already-given explicit user approval
+is recorded before those actions without requiring magic wording. `REVISE`
+requires a corrected plan without
 another round unless the user explicitly requested three; in that case Sol
 revises between the configured paired rounds. `BLOCK` stops immediately.
 

@@ -5,8 +5,8 @@ complete `.tasks/<slug>/reviewer.task.md`. It uses the native Sol High lane and
 the external lanes selected by `check_review_usage.py`:
 
 - `opencode-go`: DeepSeek and GLM;
-- `deepseek`: direct DeepSeek only, with a degraded result;
-- `none`: no external dispatch and incomplete evidence.
+- `deepseek` or `none`: no strong group dispatch; GLM is unavailable, so the
+  result is incomplete.
 
 Every lane returns exactly one `ofk.review-lane-result.v1` JSON object. The
 canonical [schema](review-lane-result.v1.schema.json) and
@@ -36,17 +36,6 @@ python3 skills/pi-worker/scripts/run_pi_worker.py \
   --task-file .tasks/<slug>/reviewer.task.md \
   --cwd . \
   --out .tasks/<slug>/glm-review.report.json \
-  --timeout 1200
-```
-
-```bash
-# For the direct fallback route, run only DeepSeek and mark the group degraded.
-python3 skills/pi-worker/scripts/run_pi_worker.py \
-  --model deepseek/deepseek-v4-pro \
-  --thinking max \
-  --task-file .tasks/<slug>/reviewer.task.md \
-  --cwd . \
-  --out .tasks/<slug>/deepseek-review.report.json \
   --timeout 1200
 ```
 

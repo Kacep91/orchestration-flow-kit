@@ -11,10 +11,14 @@ context. An incomplete packet is incomplete evidence.
 
 ## Modes
 
-Fast has no external review. Guarded runs one advisory Sol lane through
-`.pi/chains/guarded-code-review.chain.json`. Strict is explicit and uses the
-paired lanes in `.pi/chains/strict-code-review.chain.json`. The group validator
-at `skills/code-reviewer/scripts/validate_review_lane_result.py` is the semantic
+Fast runs the mandatory Sol Low `simple-code-reviewer` lane through
+`.pi/chains/fast-code-review.chain.json` and emits simple wire mode. Guarded
+runs Sol High plus DeepSeek V4 Pro Max through
+`.pi/chains/guarded-code-review.chain.json` in ordinary wire mode. Strict code
+review runs Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max through
+`.pi/chains/strict-code-review.chain.json` in strong wire mode. Strict
+pre-mortem remains the separate premortem chain. The group validator at
+`skills/code-reviewer/scripts/validate_review_lane_result.py` is the semantic
 decision; transport success is not acceptance.
 
 ## Packet And Result

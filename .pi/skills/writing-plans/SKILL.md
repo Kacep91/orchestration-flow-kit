@@ -11,11 +11,13 @@ revision, goal, package allowlist, declared checks, and `flow_mode` of `fast`,
 `guarded`, or explicit `strict`. It is the single task contract; do not create
 an approved-contract clone.
 
-Fast dispatches the worker and no reviewer. Guarded dispatches one advisory Sol
-review after checks. Strict may dispatch the paired code-review chain or the
-paired pre-mortem chain, but only after explicit selection and required
-approval. The normal stage facade invokes the root canonical renderer; do not
-call the lower-level renderer separately during normal flow.
+Fast runs the mandatory Sol Low `simple-code-reviewer` lane after the worker and
+checks. Guarded runs Sol High plus DeepSeek V4 Pro Max. Strict code review runs
+Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max; strict pre-mortem remains a
+separate Sol plus DeepSeek group. Guarded and strict record already-given
+approval without requiring magic chat wording. The normal stage facade invokes
+the root canonical renderer; do not call the lower-level renderer separately
+during normal flow.
 
 The worker returns exactly `ofk.worker-result.v2`. Normal flow runs the declared
 checks and `flow_stage.py finish`; the actual changed-file inventory is

@@ -42,6 +42,7 @@ PINNED_MODELS = {
     "deepseek": ("opencode-go/deepseek-v4-pro", "deepseek/deepseek-v4-pro"),
     "glm": ("opencode-go/glm-5.2",),
 }
+FLOW_TO_WIRE_MODE = {"fast": "simple", "guarded": "ordinary", "strict": "strong"}
 
 REPORT_KEYS = frozenset(
     (
@@ -406,7 +407,7 @@ def validate_report(
     result_revision = _positive_integer(result["revision"], "report.revision")
     result_round = _positive_integer(result["round"], "report.round")
     result_mode = _string(result["mode"], "report.mode")
-    result_mode = {"guarded": "simple", "strict": "premortem"}.get(result_mode, result_mode)
+    result_mode = FLOW_TO_WIRE_MODE.get(result_mode, result_mode)
     result_lane = _string(result["lane"], "report.lane")
     if result_mode not in structure["mode"]:
         raise ReviewValidationError(f"report.mode must be one of {', '.join(MODES)}")
@@ -433,8 +434,9 @@ def validate_report(
         expected_round_value, "expected round"
     ):
         raise ReviewValidationError("report.round does not match expected round")
-    expected_report_mode = None if mode is None else {"guarded": "simple", "strict": "premortem"}.get(
-        _string(mode, "expected mode"), _string(mode, "expected mode")
+    expected_mode = None if mode is None else _string(mode, "expected mode")
+    expected_report_mode = (
+        None if expected_mode is None else FLOW_TO_WIRE_MODE.get(expected_mode, expected_mode)
     )
     if expected_report_mode is not None and result_mode != expected_report_mode:
         raise ReviewValidationError("report.mode does not match expected mode")
@@ -553,19 +555,13 @@ def validate_transport_metadata(
 
 
 def _required_lanes(mode: str, route: str) -> tuple[str, ...]:
-    if mode == "fast":
-        return ()
-    if mode == "guarded":
+    if mode in {"fast", "simple"}:
         return ("sol",)
-    if mode == "strict":
+    if mode in {"guarded", "ordinary", "premortem"}:
         return ("sol", "deepseek")
-    if mode == "simple":
-        return ("sol",)
-    if mode in {"premortem", "ordinary"}:
-        return ("sol", "deepseek")
-    if route == "direct":
-        return ("sol", "deepseek")
-    return ("sol", "deepseek", "glm")
+    if mode in {"strict", "strong"}:
+        return ("sol", "deepseek", "glm")
+    raise ReviewValidationError(f"unsupported review mode: {mode}")
 
 
 def _group_verdict(mode: str, reports: Iterable[dict[str, Any]], complete: bool) -> str:
@@ -672,7 +668,16 @@ def validate_group(
     round_value = round if round is not None else container.get("round", 1)
     mode_value = mode if mode is not None else container.get("mode")
     route_value = route if route is not None else container.get(
-        "route", "none" if mode_value == "fast" else "native" if mode_value == "guarded" else None
+        "route",
+        {
+            "fast": "native",
+            "guarded": "opencode",
+            "strict": "opencode",
+            "simple": "native",
+            "ordinary": "opencode",
+            "strong": "opencode",
+            "premortem": "opencode",
+        }.get(mode_value),
     )
     preflight_models: dict[str, str | None] = {}
     if preflight is not None:
@@ -711,11 +716,12 @@ def validate_group(
         raise ReviewValidationError(f"route must be one of {', '.join(ROUTES)}")
 
     route_is_valid = (
-        (mode_value == "fast" and route_value in {"native", "none"})
-        or (mode_value == "guarded" and route_value == "native")
-        or (mode_value == "strict" and route_value in {"opencode", "direct"})
+        (mode_value == "fast" and route_value == "native")
+        or (mode_value == "guarded" and route_value in {"opencode", "direct"})
+        or (mode_value == "strict" and route_value == "opencode")
         or (mode_value == "simple" and route_value == "native")
-        or (mode_value in {"premortem", "ordinary", "strong"} and route_value in {"opencode", "direct"})
+        or (mode_value in {"premortem", "ordinary"} and route_value in {"opencode", "direct"})
+        or (mode_value == "strong" and route_value == "opencode")
     )
     required = _required_lanes(mode_value, route_value)
     valid_reports: dict[str, dict[str, Any]] = {}
@@ -734,9 +740,7 @@ def validate_group(
         diagnostics.append(f"{extra}: unexpected lane; exact required set is {','.join(required)}")
     for missing in sorted(set(required) - provided):
         diagnostics.append(f"{missing}: missing required lane")
-    report_mode = {
-        "guarded": "simple",
-    }.get(mode_value, mode_value)
+    report_mode = FLOW_TO_WIRE_MODE.get(mode_value, mode_value)
     for lane, entry in lane_inputs.items():
         if lane not in LANES:
             invalid_lanes.add(lane)
@@ -753,7 +757,7 @@ def validate_group(
                 task_id=task_id_value,
                 revision=revision_value,
                 expected_round=round_value,
-                mode=None if mode_value == "strict" else report_mode,
+                mode=report_mode,
                 lane=lane,
             )
             if lane != "sol":
@@ -774,13 +778,10 @@ def validate_group(
 
     if mode_value == "strict" and valid_reports:
         strict_shapes = {(report["kind"], report["mode"]) for report in valid_reports.values()}
-        allowed_strict_shapes = {
-            ("code_review", "ordinary"),
-            ("pre_mortem", "premortem"),
-        }
+        allowed_strict_shapes = {("code_review", "strong")}
         if len(strict_shapes) != 1 or not strict_shapes.issubset(allowed_strict_shapes):
             diagnostics.append(
-                "group: strict lanes must agree on code_review/ordinary or pre_mortem/premortem"
+                "group: strict lanes must agree on code_review/strong"
             )
             invalid_lanes.update(valid_reports)
 

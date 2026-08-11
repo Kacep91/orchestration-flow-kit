@@ -2,98 +2,193 @@
 
 # Portable Orchestration Flow Kit
 
-**A small reference kit for bounded, evidence-led AI development.**
+**A small toolkit for bounded development with verifiable evidence.**
 
-[Русская версия](README.ru.md)
+[Russian version](README.ru.md)
 
 </div>
 
-This repository describes a portable worker, validation, handoff, and review
-flow. It is not a hosted service or deployment runtime.
+This repository describes a reproducible way to handle development work:
+collect facts, plan the task, change files, run checks, and review the result.
+It is a set of local rules and tools, not a hosted service or deployment
+system.
+
+## Problems This Kit Solves
+
+An ordinary task quickly loses its shape: requirements stay in chat, a worker
+reads the same repository again, unrelated files are touched by accident, and
+there is no reliable distinction between a passing check and a claim that the
+work is done. This kit makes ownership boundaries and evidence explicit:
+
+| Pain point | What the kit does | Why it matters |
+| --- | --- | --- |
+| Task context is split between a plan, chat, and several requirement copies. | One human-readable `plan.md` is converted into `.tasks/<slug>/task.json`. | The task has one machine-readable contract describing its owner, permitted files, and checks. No second approved copy is needed. |
+| Repository searches are repeated, consume the main model's context, and leave no citations. | The Luna `explorer` performs a bounded evidence pass in advance. | Sol receives paths, line numbers, short excerpts, known facts, and gaps. Only disputed or critical places are reread. |
+| Each worker receives context assembled manually and differently. | `flow_stage.py start` validates the task, captures its starting state, and prepares the worker packet. | Every worker gets the same boundaries and starting point; preparation does not depend on chat memory. |
+| After the work, it is hard to tell which files really changed or whether someone else's work was touched. | The flow keeps a write allowlist, a baseline snapshot, and a computed change inventory. | The inventory computed from the starting state is authoritative. Writes outside the allowed scope and path or symlink escapes block acceptance; unrelated new paths remain visible as warnings. |
+| A worker can say that checks passed even when a command failed. | A structured `ofk.worker-result.v2` result and `flow_stage.py finish`. | The validator checks task identity, package, commands, and actual files. A false `passed` status is rejected. |
+| A small change gets stuck in a heavy review, while a risky change gets no extra scrutiny. | The `fast`, `guarded`, and `strict` modes. | Ordinary work takes the short path; extra review is selected by risk or by the owner's explicit request. |
+| A retry forgets why the previous attempt failed and starts the investigation over. | Sol records the failure fingerprint, hypothesis, evidence, and reset reason. | The same package owner receives only new failure information, not a newly invented task. |
+| A reviewer has to reconstruct the task from chat and the whole repository. | A structured handoff packet contains the contract, accepted result, exact diff, and check results. | Review covers one concrete task revision instead of guesses about the author's intent. |
+| Dynamic data at the beginning of every request prevents prompt-cache reuse. | Stable policy, schemas, and result formats come before task, diff, and evidence data. | The same prefix can be reused more often and reduce repeated-call cost. This is cache-prefix hygiene, an optimization rather than proof of correctness. |
+| Computer-specific settings get mixed with the portable project content. | `.codex/`, `.pi/`, and the shared `skills/` directory are separate. | Git contains portable roles and policy, not secrets, sessions, absolute paths, or a user's private extensions. |
+
+## The Fast Path: `fast`
+
+`fast` is the default mode for ordinary bounded changes. After the worker and
+checks, it runs the mandatory Sol Low review through `simple-code-reviewer` in
+wire mode `simple` (the result-exchange format for that lane). The complete path
+is:
+
+1. Write a short human plan in `.tasks/<slug>/plan.md` with the goal,
+   assumptions, task boundaries, success criteria, and check commands.
+2. Derive one `.tasks/<slug>/task.json` with `task_id`, `revision`, the goal,
+   package, write allowlist, and check commands. `flow_mode` is optional;
+   omitting it selects `fast`.
+3. Run `flow_stage.py start`. It validates the task and package, captures the
+   starting file state, prepares the worker instructions, and returns one JSON
+   context bundle.
+4. After that bundle, batch only the remaining known-independent read-only
+   operations. Dependent operations, writes, and checks remain sequential.
+5. The worker changes only allowed files, runs the commands declared by the
+   task, and returns one `ofk.worker-result.v2` result with their exact statuses.
+6. Run `flow_stage.py finish`. It builds the exact diff, computes the actual
+   changed-file inventory, and validates the structured result.
+7. Once the implementation result is accepted, `fast-code-review` runs. When a
+   check fails, Sol records one hypothesis and gives the same package owner only
+   the new failure information.
+
+In `guarded`, an already-given approval is recorded before implementation, and
+the Sol High and DeepSeek V4 Pro Max group runs in wire mode `ordinary` after
+the checks. `strict` is enabled only by a direct user request: code review uses
+Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in wire mode `strong`, while
+strict pre-mortem remains a separate Sol and DeepSeek group. If an external
+reviewer is unavailable or returns incomplete evidence, the status is
+`incomplete`, not `accepted`.
+
+## Who Does What
+
+- **Sol** chooses the route, orders the work, and decides which questions go to
+  the explorer. Sol resolves conflicts, checks the integrated state, and owns
+  the record of repeated failures. Only Sol may change task boundaries.
+- **The Luna `explorer`** reads the repository and collects facts for nontrivial
+  tasks. When the exact evidence is already known, it does not search again.
+  `deepseek-explorer` is not automatic and is used only when explicitly
+  requested by the user.
+- **`luna-worker`** owns one bounded package of changes. It reads the necessary
+  context, changes only allowed files, runs the declared checks, and returns a
+  structured result. It cannot delegate further or change the task contract.
+- **A reviewer** receives a prepared packet, is read-only, and returns concrete
+  findings. A finding produces `needs_changes`; a reviewer or provider failure
+  produces `incomplete`.
+
+## Main Artifacts
+
+- `.tasks/<slug>/plan.md` is for the human: it explains the goal, assumptions,
+  scope, criteria, and checks.
+- `.tasks/<slug>/task.json` is for tools: it is the only task contract, with
+  identity, revision, allowed files, checks, and `flow_mode`.
+- A **baseline** is the state of the allowed files before work begins. The
+  exact diff and real changed-file list are computed from it.
+- A **worker packet** is the instructions for one worker: owner, boundaries,
+  steps, source facts, and checks. A retry adds only the latest failure details;
+  it does not replace the packet.
+- `ofk.worker-result.v2` is the worker result format. Its claimed
+  `actual_changed_files` field cannot replace the inventory computed from the
+  baseline.
+- A **reviewer packet** contains the current task revision, the complete diff
+  within its boundaries, check results, relevant contracts, browser evidence or
+  `NOT APPLICABLE`, and remaining risks.
+
+## Boundary Guarantees And Recovery
+
+Acceptance is blocked by identity mismatches, path or symlink escapes beyond
+the permitted boundaries, writes outside the allowlist, a false `passed`
+status, or an unapproved destructive operation, data-loss risk, or security
+violation. Unrelated new paths and HEAD movement are advisory telemetry. If a worker only gets its claimed file list wrong, the
+flow emits a warning but keeps the baseline-computed inventory as the source of
+truth.
+
+After context compaction, a restart, or an interrupted continuation, reread the
+current plan and task/result state before the next write. Then reconcile Git
+status, the diff, the NUL-delimited changed-file inventory, and the active
+package. This is a one-time resume check, not a continuously running
+reconciliation service.
+
+An owner override may explicitly waive a local review step, but the record must
+say `SKIPPED_BY_OWNER` or `OWNER_OVERRIDE`, never `PASS`. It does not waive
+system limits, actual tool state, or consent required for a dangerous operation.
 
 ## Config Topology
 
-| Layer | Tracked source | Runtime behavior |
+| Layer | What is tracked in Git | How it is used on the host |
 | --- | --- | --- |
-| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Merge into the host's `CODEX_HOME`; these files do not auto-load from the project. |
-| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | A trusted Pi project loads these files locally. |
-| Shared | `skills/` | Canonical scripts, schemas, validators, and portable skill guidance used by both integrations. |
+| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Merge these files into `CODEX_HOME`; the project does not load them automatically. |
+| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | A trusted Pi project loads these local settings, roles, and chains. |
+| Shared | `skills/` | Shared scripts, schemas, validators, and guidance for Codex and Pi. |
 
-The tracked configs contain model routing and flow policy only. Pi keeps thin
-native skill guidance under `.pi/skills/`, but shared scripts, schemas, and
-validators are not duplicated. Authentication, provider credentials, MCP
-endpoints, plugin state, sessions, memories, absolute host paths, and private
-host skills remain host-owned. See
-[Codex integration](.codex/README.md) and [Pi integration](.pi/README.md).
+`.codex/` is portable source material for `CODEX_HOME`, not project-local
+auto-loading configuration. `.pi/` contains project settings, roles, and Pi
+chains. The shared `skills/` directory remains the only source for scripts,
+schemas, and validators. Authentication data, provider keys, MCP endpoints,
+plugin state, sessions, memories, absolute paths, and private skills are not
+stored in the repository. See [Codex integration](.codex/README.md) and
+[Pi integration](.pi/README.md).
 
-## Flow
-
-1. Write a concise human plan and derive one `.tasks/<slug>/task.json`.
-2. Choose `flow_mode`: `fast` by default, `guarded` for approval plus one
-   advisory Sol review, or `strict` only when explicitly requested.
-3. Run one `flow_stage.py start` command to validate the task/package, capture
-   context and baseline, render the worker packet, and emit one JSON bundle.
-4. After that bundle, batch remaining known-independent read-only tool calls.
-   Keep dependent calls, writes, and checks sequential.
-5. Run the worker and declared checks, then run `flow_stage.py finish` to build
-   the exact diff and inventory and validate the `ofk.worker-result.v2` result.
-6. Let the actual NUL-delimited inventory override an allowed claimed-file
-   mismatch with a warning. Actual writes outside the allowlist are a hard
-   failure.
-7. For guarded or strict flow, build one structured reviewer packet and run
-   the group gate. Results are `accepted`, `needs_changes`, or `incomplete`.
+## Overall Flow
 
 ```mermaid
 flowchart TD
     REQUEST["Request"] --> KIND{"Lookup or change?"}
     KIND -->|Lookup| ATOMIC{"One exact source?"}
     ATOMIC -->|Yes| ANSWER["Answer without changes"]
-    ATOMIC -->|No| LOOKUP_EXPLORER["explorer\nbounded evidence"]
-    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\ncritical spot-check only"]
+    ATOMIC -->|No| LOOKUP_EXPLORER["explorer\npaths, lines, excerpts"]
+    LOOKUP_EXPLORER --> SYNTH["Sol composes the answer\nand checks only critical points"]
     SYNTH --> ANSWER
-    KIND -->|Change| DISCOVERY{"Nontrivial repo task?"}
-    DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
+    KIND -->|Change or failure| DISCOVERY{"Nontrivial task?"}
+    DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
     CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
     DISCOVERY -->|No| PLAN
-    PLAN --> PRECHECK{"Explicit strict\npre-mortem?"}
+    PLAN --> PRECHECK{"Strict pre-mortem\nselected?"}
     PRECHECK -->|No| TASK["One task JSON\n.tasks/<slug>/task.json"]
-    PRECHECK -->|Yes| PREMORTEM["strict-premortem chain\nSol + DeepSeek"]
+    PRECHECK -->|Yes| PREMORTEM["strict-premortem\nSol + DeepSeek"]
     PREMORTEM --> PREVERDICT{"Pre-mortem verdict"}
-    PREVERDICT -->|BLOCK| STOP["Stop with blocker"]
+    PREVERDICT -->|BLOCK| STOP["Stop and resolve the blocker"]
     PREVERDICT -->|REVISE| PLAN
     PREVERDICT -->|PASS| TASK
 
     TASK --> MODE{"flow_mode"}
     MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
-    MODE -->|guarded| APPROVAL["Approval gate"]
+    MODE -->|guarded| APPROVAL["Approval required"]
     MODE -->|strict| APPROVAL
-    APPROVAL -->|Pending| WAIT["Wait for explicit approval"]
+    APPROVAL -->|Pending| WAIT["Wait for recorded approval"]
     APPROVAL -->|APPROVED| START
     WAIT --> APPROVAL
 
-    START --> BATCH["Batch independent\nread-only calls"]
+    START --> BATCH["Batch independent\nread-only operations"]
     BATCH --> DISPATCH["Dispatch luna-worker"]
     DISPATCH --> WORKER["Bounded package\nallowlist only"]
-    WORKER --> RESULT["worker result\nofk.worker-result.v2"]
-    RESULT --> CHECKS["Declared checks"]
+    WORKER --> RESULT["Worker result\nofk.worker-result.v2"]
+    RESULT --> CHECKS["Commands from task.json"]
     CHECKS --> FINISH["flow_stage finish\ndiff + inventory + validation"]
-    FINISH -->|Fail| DEBUG["One hypothesis\nsame-owner retry delta"]
+    FINISH -->|Failure| DEBUG["One hypothesis\nretry with new data"]
     DEBUG --> WORKER
-    FINISH -->|Pass| INTEGRATE["Integration"]
+    FINISH -->|Success| INTEGRATE["Integration"]
 
-    INTEGRATE --> REVIEW{"Review by flow mode"}
-    REVIEW -->|fast: none| DONE["Done"]
-    REVIEW -->|guarded: one Sol| GUARDED["guarded-code-review chain"]
-    REVIEW -->|strict: paired| STRICT["strict-code-review chain\nSol + DeepSeek"]
+    INTEGRATE --> REVIEW{"Review required?"}
+    REVIEW -->|fast: Sol Low| FASTREVIEW["fast-code-review\nSol Low simple"]
+    REVIEW -->|guarded: Sol + DeepSeek| GUARDED["guarded-code-review\nordinary"]
+    REVIEW -->|strict: Sol + DeepSeek + GLM| STRICT["strict-code-review\nstrong"]
+    FASTREVIEW --> GROUP
     GUARDED --> GROUP["Group validator"]
     STRICT --> GROUP
     GROUP -->|accepted| DONE
-    GROUP -->|needs_changes| DISPOSITION{"Fix inside approved scope?"}
-    DISPOSITION -->|Yes| REMEDIATE["Remediate and recheck"]
+    GROUP -->|needs_changes| DISPOSITION{"Does the fix stay\nwithin approved scope?"}
+    DISPOSITION -->|Yes| REMEDIATE["Fix and recheck"]
     DISPOSITION -->|No / owner override| DONE
     GROUP -->|incomplete| STRICTGATE{"Explicit strict --gate?"}
     STRICTGATE -->|Yes| STOP
-    STRICTGATE -->|No: advisory warning| DONE
+    STRICTGATE -->|No: warning| DONE
     REMEDIATE --> INTEGRATE
 
     classDef artifact fill:#e8eef7,stroke:#41658a,color:#16202a;
@@ -108,54 +203,9 @@ flowchart TD
     class STOP stop;
 ```
 
-Fast flow does not dispatch external review. Strict flow keeps paired or
-pre-mortem lanes, but only after explicit selection. Reviewer and schema gaps
-remain truthful warnings or incomplete evidence; they are never forged as a
-pass.
-
-## Operational Guarantees
-
-- One stage-start bundle returns the deterministic task, package, baseline, and
-  packet context together with cwd, repository root, branch, HEAD, and status.
-  Treat those facts as authoritative until a write, conflict, or resume makes
-  them stale. Batch only the remaining known-independent read-only calls;
-  dependent calls, writes, and checks stay sequential.
-- One exact source is read directly. Broader repository search and evidence
-  collection use the standard Luna `explorer`; every nontrivial repo-dependent
-  task gets a prepass by default. Sol autonomously splits independent questions
-  and follow-up waves without another approval. It trusts cited routine facts,
-  avoids duplicate reading, and verifies only critical, conflicting, uncertain,
-  security-sensitive evidence and the final diff. `deepseek-explorer` is
-  explicit opt-in only.
-- One package may own several tightly coupled files. Parallel packages are
-  allowed only for disjoint write scopes and contracts, with one writer per
-  target per wave. Sol sequences, resolves conflicts, and verifies integration.
-- Every acceptance criterion points to a declared check ID or deterministic
-  evidence location. Worker checks provide early feedback; the main flow checks
-  the integrated state.
-- Sol owns failure streaks. A task-owned failure keeps a stable fingerprint,
-  hypothesis, evidence, and reset reason; environment and transport failures do
-  not increment it. The fifth matching failure requires a material re-plan
-  unless the owner overrides the limit.
-- After compaction, restart, or interruption, reconcile the plan, task/result
-  state, current diff, NUL-delimited inventory, and active package before the
-  next write. This check is not normal-path reconciliation infrastructure.
-- A review packet uses the current task revision against its captured baseline,
-  the complete in-scope diff, and evidence coalesced once per integration or
-  remediation wave. Reviewers do not perform semantic retries.
-- Strict external lanes use one preflight-selected pinned route, without model
-  probes or mid-flight provider switching. Missing evidence is `incomplete`.
-
-## Verification Discipline
-
-Each check records the exact command, task/revision/package identity, exit
-status, and evidence location. After an in-scope write, rerun affected checks;
-an earlier pass is not reusable evidence. Keep stable policy, tools, schemas,
-and output contracts before dynamic task, diff, and evidence content for
-cache-prefix hygiene. Bind dispatch to one line, `Approval: APPROVED` or
-`Approval: OWNER_OVERRIDE`.
-
 ## Commands
+
+Run commands from the repository root. For the normal flow:
 
 ```bash
 python3 -B skills/writing-plans/scripts/flow_stage.py start \
@@ -171,7 +221,11 @@ python3 -B skills/writing-plans/scripts/flow_stage.py finish \
   --actual-files0 .tasks/<slug>/actual-files0 \
   --result result.json --telemetry .tasks/<slug>/stage.jsonl \
   --emit .tasks/<slug>/accepted.json
+```
 
+After integration and the checks, build the handoff with one structured command:
+
+```bash
 python3 skills/handoff/scripts/update_review_packet.py \
   --packet .tasks/<slug>/reviewer.task.md --structured \
   --contract .tasks/<slug>/task.json \
@@ -179,20 +233,25 @@ python3 skills/handoff/scripts/update_review_packet.py \
   --diff .tasks/<slug>/current.diff
 ```
 
-`render_worker_packet.py`, `no_git_diff.py`, and `validate_worker_result.py`
-remain canonical lower-level primitives used by the stage facade; normal flow
-does not invoke them separately.
+`render_worker_packet.py` and `validate_worker_result.py` are internal parts of
+`flow_stage.py`; the normal flow does not call them separately.
+`skills/handoff/scripts/no_git_diff.py` is used separately for explicitly
+declared UTF-8 files outside Git: it captures their baseline and publishes the
+exact diff and changed-file inventory. The
+handoff updater preserves document structure, fenced diffs, and unchanged
+sections, and replaces the file atomically.
 
-`skills/handoff/scripts/no_git_diff.py` captures the baseline and emits the
-exact diff plus its canonical changed-file inventory. The Pi runner accepts
-raw JSON or one outer `json` fence and publishes transport metadata separately.
-The review schema lives in
-`skills/code-reviewer/references/review-lane-result.v1.schema.json`; its
-validator can consume the quota `--preflight` result directly.
+## Declared Checks
 
-## Checks
+For a quick documentation-oriented check from the repository root:
 
-Run the repository's declared checks from the root:
+```bash
+python3 -B tests/test_pi_overlay.py
+python3 -B tests/test_manifest.py
+git diff --check
+```
+
+The full repository check set is:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/writing-plans/scripts -p 'test_*.py' -v
@@ -203,14 +262,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -p 'test_*.py
 PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_manifest.py
 ```
 
-The kit deliberately contains no lease service, deployment recovery, or
-bidirectional host state transfer.
+These checks cover deterministic scripts, policy structure, and the manifest.
+They do not prove that a browser check or a real external Pi model invocation
+was run separately. The kit intentionally contains no lease service, deployment
+recovery system, or bidirectional host-state synchronization.
 
-`manifest.json` is the names-only source of truth for the portable role and
-skill inventory. Role files describe host integrations; a host must expose or
-adapt their named models and capabilities. The bundled checks cover deterministic
-scripts and policy structure. Browser validation and a real Pi model invocation
-require the corresponding host environment and are not claimed by those checks.
-
-Detailed references: [orchestration](docs/ORCHESTRATION.en.md),
-[code review](docs/CODE_REVIEW.en.md), and the [Russian README](README.ru.md).
+Detailed references: [orchestration flow](docs/ORCHESTRATION.en.md), [code
+review](docs/CODE_REVIEW.en.md), the [Russian decision record](docs/CODEX_FLOW_REVIEW_RU.md),
+and the [Russian README](README.ru.md).

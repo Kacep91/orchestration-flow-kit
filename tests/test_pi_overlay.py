@@ -14,10 +14,12 @@ EXPECTED_FILES = {
     ".pi/AGENTS.md",
     ".pi/README.md",
     ".pi/agents/code-reviewer.md",
+    ".pi/agents/simple-code-reviewer.md",
     ".pi/agents/explorer.md",
     ".pi/agents/luna-fast-worker.md",
     ".pi/agents/luna-worker.md",
     ".pi/agents/premortem.md",
+    ".pi/chains/fast-code-review.chain.json",
     ".pi/chains/guarded-code-review.chain.json",
     ".pi/chains/strict-code-review.chain.json",
     ".pi/chains/strict-premortem.chain.json",
@@ -78,6 +80,11 @@ class PiOverlayTests(unittest.TestCase):
                         "thinking": "high",
                         "acceptanceRole": "read-only",
                     },
+                    "simple-code-reviewer": {
+                        "model": "openai-codex/gpt-5.6-sol",
+                        "thinking": "low",
+                        "acceptanceRole": "read-only",
+                    },
                     "premortem": {
                         "model": "openai-codex/gpt-5.6-sol",
                         "thinking": "high",
@@ -98,21 +105,36 @@ class PiOverlayTests(unittest.TestCase):
         self.assertNotIn("access_token =", overlay.lower())
 
     def test_saved_chains_use_native_roles_and_expected_lanes(self) -> None:
+        fast = self._load_chain("fast-code-review.chain.json")
+        fast_step = fast["chain"][0]
+        self.assertEqual(fast_step["agent"], "simple-code-reviewer")
+        self.assertEqual(fast_step["as"], "sol")
+        self.assertEqual(fast_step["model"], "openai-codex/gpt-5.6-sol:low")
+        self.assertIn("mode simple", fast_step["task"])
+
         guarded = self._load_chain("guarded-code-review.chain.json")
         self.assertEqual(guarded["name"], "guarded-code-review")
         self.assertEqual(len(guarded["chain"]), 1)
-        guarded_step = guarded["chain"][0]
-        self.assertEqual(guarded_step["agent"], "code-reviewer")
-        self.assertEqual(guarded_step["as"], "sol")
-        self.assertEqual(guarded_step["model"], "openai-codex/gpt-5.6-sol:high")
-        self.assertIn("mode simple", guarded_step["task"])
+        guarded_steps = guarded["chain"][0]["parallel"]
+        self.assertEqual(guarded["chain"][0]["concurrency"], 2)
+        self.assertEqual({step["as"] for step in guarded_steps}, {"sol", "deepseek"})
+        self.assertEqual(
+            next(step for step in guarded_steps if step["as"] == "sol")["model"],
+            "openai-codex/gpt-5.6-sol:high",
+        )
+        self.assertEqual(
+            next(step for step in guarded_steps if step["as"] == "deepseek")["model"],
+            "opencode-go/deepseek-v4-pro:max",
+        )
+        for step in guarded_steps:
+            self.assertIn("mode ordinary", step["task"])
 
         strict = self._load_chain("strict-code-review.chain.json")
         strict_steps = strict["chain"][0]["parallel"]
-        self.assertEqual(strict["chain"][0]["concurrency"], 2)
+        self.assertEqual(strict["chain"][0]["concurrency"], 3)
         self.assertFalse(strict["chain"][0]["failFast"])
         self.assertEqual(
-            {step["as"] for step in strict_steps}, {"sol", "deepseek"}
+            {step["as"] for step in strict_steps}, {"sol", "deepseek", "glm"}
         )
         self.assertEqual(
             {step["agent"] for step in strict_steps}, {"code-reviewer"}
@@ -121,8 +143,12 @@ class PiOverlayTests(unittest.TestCase):
             next(step for step in strict_steps if step["as"] == "deepseek")["model"],
             "opencode-go/deepseek-v4-pro:max",
         )
+        self.assertEqual(
+            next(step for step in strict_steps if step["as"] == "glm")["model"],
+            "opencode-go/glm-5.2:max",
+        )
         for step in strict_steps:
-            self.assertIn("mode ordinary", step["task"])
+            self.assertIn("mode strong", step["task"])
 
         premortem = self._load_chain("strict-premortem.chain.json")
         premortem_steps = premortem["chain"][0]["parallel"]
@@ -135,7 +161,7 @@ class PiOverlayTests(unittest.TestCase):
         for step in premortem_steps:
             self.assertIn("mode premortem", step["task"])
 
-        for step in (*strict_steps, *premortem_steps, guarded_step):
+        for step in (*strict_steps, *premortem_steps, *guarded_steps, fast_step):
             self.assertEqual(
                 step["outputSchema"],
                 "skills/code-reviewer/references/review-lane-result.v1.schema.json",

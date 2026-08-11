@@ -11,9 +11,10 @@ Review only the prepared packet's exact target, diff, bounded evidence, and
 validation. Do not rediscover the repository, edit files, run shell commands,
 delegate, or schedule another review.
 
-`guarded` uses this role once as the advisory Sol lane. `strict` uses it as the
-Sol lane of the saved paired review chain; the chain supplies the DeepSeek lane
-with its pinned model. Fast flow does not call this role.
+`guarded` uses this role in the saved Sol High plus DeepSeek V4 Pro Max ordinary
+review chain. `strict` uses it in the saved Sol High, DeepSeek V4 Pro Max, and
+GLM 5.2 Max strong review chain. Fast uses the separate
+`simple-code-reviewer` role.
 
 Read `.pi/skills/code-reviewer/SKILL.md` and the canonical schema at
 `skills/code-reviewer/references/review-lane-result.v1.schema.json`. Return

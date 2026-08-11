@@ -2,97 +2,203 @@
 
 # Portable Orchestration Flow Kit
 
-**Небольшой reference kit для ограниченной разработки с доказательствами.**
+**Небольшой набор инструментов для ограниченной разработки с проверяемыми
+доказательствами.**
 
 [English](README.md)
 
 </div>
 
-Репозиторий описывает поток worker, проверок, handoff и review. Это не hosted
-service и не runtime для deployment.
+Репозиторий описывает воспроизводимый порядок работы над задачами разработки:
+сбор фактов, планирование, изменение файлов, проверки и разбор результата.
+Это набор правил и локальных инструментов, а не отдельный сервис и не система
+развёртывания.
+
+## Какие проблемы решает набор
+
+Обычная задача быстро теряет форму: требования остаются в переписке, исполнитель
+заново читает тот же репозиторий, случайно затрагивает чужие файлы, а результат
+проверки нельзя отличить от простого заявления «готово». Этот набор делает
+границы и доказательства явными:
+
+| Боль | Что делает набор | Зачем это нужно |
+| --- | --- | --- |
+| Контекст задачи распадается между планом, чатом и несколькими копиями требований. | Понятный человеку `plan.md`, из которого получается один `.tasks/<slug>/task.json`. | У задачи остаётся один машиночитаемый контракт: кто работает, что разрешено менять и чем проверяется результат. Вторая «утверждённая копия» не нужна. |
+| Поиск по репозиторию повторяется, расходует контекст основной модели и не оставляет ссылок на факты. | Luna `explorer` заранее собирает небольшой пакет доказательств. | Sol получает пути, номера строк, короткие выдержки, известные факты и пробелы. Повторно читаются только спорные или критичные места. |
+| Перед каждым исполнителем вручную и по-разному собирают контекст. | `flow_stage.py start` проверяет задачу, снимает исходное состояние и готовит рабочий пакет. | Все исполнители получают одинаковые границы и одну и ту же исходную точку; подготовка не зависит от памяти чата. |
+| После работы трудно понять, какие файлы действительно изменились и не задеты ли чужие правки. | Список разрешённых файлов, исходный снимок и фактический список изменений. | Истиной считается список, вычисленный по исходному состоянию. Запись вне разрешённой области и выход по ссылке за пределы репозитория блокируют приёмку; новые посторонние пути остаются видимым предупреждением. |
+| Исполнитель может написать «проверки прошли», хотя команда завершилась ошибкой. | Структурированный результат `ofk.worker-result.v2` и `flow_stage.py finish`. | Валидатор сверяет задачу, пакет, команды и реальные файлы. Ложный статус `passed` не принимается. |
+| Маленькая правка застревает в тяжёлой проверке, а опасная проходит без дополнительного контроля. | Режимы `fast`, `guarded` и `strict`. | Обычные задачи идут коротким путём; дополнительная проверка включается по риску или по явному запросу владельца. |
+| После ошибки новый запуск забывает причину сбоя и начинает исследование заново. | Sol хранит отпечаток ошибки, гипотезу, доказательства и причину сброса счётчика. | Тот же исполнитель получает только новые сведения об ошибке, а не заново сформулированную задачу. |
+| Проверяющий вынужден восстанавливать задачу из чата и всего репозитория. | Структурированный пакет передачи содержит контракт, принятый результат, точную разницу файлов и результаты проверок. | Проверяется одна конкретная редакция задачи, а не догадки о намерениях автора. |
+| Динамические данные в начале каждого запроса мешают повторно использовать кэш запроса. | Стабильные правила, схемы и форматы результата идут раньше данных задачи, разницы файлов и доказательств. | Одинаковый префикс чаще попадает в кэш и уменьшает стоимость повторных вызовов. Это оптимизация (`cache-prefix hygiene`), а не доказательство корректности. |
+| Настройки конкретного компьютера смешиваются с переносимой частью проекта. | `.codex/`, `.pi/` и общий `skills/` разделены. | В Git попадают переносимые роли и правила, но не секреты, сессии, абсолютные пути и личные расширения пользователя. |
+
+## Быстрый путь: `fast`
+
+`fast` — режим по умолчанию для обычных ограниченных изменений. После работы
+исполнителя и проверок он запускает обязательную проверку Sol Low через
+`simple-code-reviewer` в формате обмена `simple`. Полный путь выглядит так:
+
+1. Напишите короткий человеческий план в `.tasks/<slug>/plan.md`: цель,
+   допущения, границы задачи, критерии успеха и команды проверки (`checks`).
+2. Создайте по плану один `.tasks/<slug>/task.json` со схемой `ofk.task.v2` и
+   полями `task_id`,
+   `revision`, целью, пакетом, списком разрешённых файлов и командами проверки.
+   Поле `flow_mode` необязательно: без него используется `fast`. Структуру
+   проверяет `skills/writing-plans/scripts/task_contract.py`.
+3. Запустите `flow_stage.py start`. Команда проверит задачу и пакет, сохранит
+   исходное состояние файлов, подготовит инструкцию для исполнителя и вернёт один
+   JSON с контекстом запуска.
+4. После этого независимые операции чтения выполняются одной параллельной
+   пачкой. Зависимые операции, запись файлов и проверки идут последовательно.
+5. Исполнитель меняет только разрешённые файлы, запускает указанные в задаче команды
+   проверки и возвращает один `ofk.worker-result.v2` с их точными статусами.
+6. Запустите `flow_stage.py finish`. Команда построит точный diff, вычислит
+   фактически изменённые файлы и проверит структурированный результат.
+7. Если результат принят, запускается `fast-code-review`. При ошибке Sol
+   фиксирует одну гипотезу и передаёт тому же владельцу пакета только новые
+   сведения об ошибке.
+
+В `guarded` записывается уже данное подтверждение, а после проверок запускается
+группа Sol High и DeepSeek V4 Pro Max в формате обмена `ordinary`. `strict`
+включается только по прямому запросу пользователя: проверку кода выполняют Sol
+High, DeepSeek V4 Pro Max и GLM 5.2 Max в формате обмена `strong`, а
+предварительный анализ рисков остаётся отдельной группой Sol и DeepSeek.
+Если внешний проверяющий недоступен или вернул неполный результат, состояние будет
+`incomplete`, а не `accepted`.
+
+## Кто за что отвечает
+
+- **Sol** решает, какой путь нужен задаче, в каком порядке работать и какие
+  вопросы отдать Explorer. Он разрешает конфликты, проверяет итоговое состояние
+  и хранит историю повторяющихся ошибок. Только Sol может менять границы задачи.
+- **Luna `explorer`** только читает репозиторий и собирает факты для
+  нетривиальных задач. Если точные сведения уже даны, повторный поиск не нужен.
+  `deepseek-explorer` не включается автоматически и используется только по
+  явному запросу пользователя.
+- **`luna-worker`** отвечает за один ограниченный пакет изменений. Он читает
+  нужный контекст, меняет только разрешённые файлы, запускает указанные проверки
+  и возвращает структурированный результат. Делегировать дальше или менять
+  контракт задачи исполнитель не может.
+- **Проверяющий** получает заранее собранный пакет, работает только на чтение и
+  возвращает конкретные замечания. Замечание даёт `needs_changes`, а сбой
+  проверяющего или провайдера — `incomplete`.
+
+## Основные артефакты и их назначение
+
+- `.tasks/<slug>/plan.md` нужен человеку: в нём объяснены цель, допущения,
+  границы задачи, критерии и проверки.
+- `.tasks/<slug>/task.json` нужен инструментам: это единственный контракт задачи
+  с идентификатором, редакцией, разрешёнными файлами, проверками и `flow_mode`.
+- Исходное состояние (`baseline`) — это разрешённые файлы до начала работы. От
+  него вычисляются точная разница и реальный список изменённых файлов.
+- Рабочий пакет (`worker packet`) — инструкция конкретному исполнителю: владелец,
+  границы,
+  шаги, исходные факты и проверки. Повторная попытка не заменяет эту инструкцию,
+  а добавляет только сведения о последней ошибке.
+- `ofk.worker-result.v2` — единый формат результата исполнителя. Заявленное поле
+  `actual_changed_files` не может заменить список, вычисленный по исходному
+  состоянию.
+- Пакет для проверяющего содержит текущую редакцию задачи и полную разницу
+  файлов в её границах,
+  результаты проверок, нужные контракты, браузерные доказательства или
+  `NOT APPLICABLE`, а также оставшиеся риски.
+
+## Гарантии границ и продолжение после сбоя
+
+Приёмка блокируется при несовпадении идентификаторов, выходе пути или
+символической ссылки за разрешённые границы, записи вне списка разрешённых
+путей (`allowlist`), ложном
+статусе `passed`, а также при неразрешённой опасной операции, риске потери
+данных или нарушении безопасности. Новые посторонние пути и движение HEAD
+записываются как диагностические сведения. Если исполнитель лишь
+ошибся в заявленном списке файлов, выдаётся предупреждение, но источником истины
+остаётся список, вычисленный по исходному состоянию.
+
+После любой записи затронутые проверки запускаются заново. Успех из прошлого
+состояния не считается доказательством нового.
+
+После сжатия контекста, перезапуска или прерванного продолжения перед следующей
+записью перечитываются текущий план и состояние task/result, затем сверяются
+статус, diff, список изменённых файлов и активный пакет. Это разовая проверка
+при возобновлении, а не отдельная постоянно работающая система синхронизации.
+
+Решение владельца (`owner override`) может явно отменить локальный этап проверки, но такой факт
+записывается как `SKIPPED_BY_OWNER` или `OWNER_OVERRIDE`, а не как `PASS`. Это не отменяет
+системные ограничения, реальное состояние инструментов или согласие,
+необходимое для конкретной опасной операции.
 
 ## Топология конфигурации
 
-| Слой | Tracked source | Runtime behavior |
+| Слой | Что хранится в Git | Как применяется на машине пользователя |
 | --- | --- | --- |
-| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Файлы объединяются с host `CODEX_HOME`; из project они автоматически не загружаются. |
-| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | Trusted Pi project загружает эти локальные файлы. |
-| Общий | `skills/` | Canonical scripts, schemas, validators и portable skill guidance для обеих integrations. |
+| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Файлы переносятся в `CODEX_HOME`; сам проект их автоматически не загружает. |
+| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | Доверенный Pi-проект загружает эти локальные настройки, роли и цепочки. |
+| Общий | `skills/` | Общие скрипты, схемы, валидаторы и инструкции для Codex и Pi. |
 
-Tracked configs содержат только model routing и flow policy. В `.pi/skills/`
-лежат тонкие native guidance overlays, но общие scripts, schemas и validators
-не дублируются. Authentication, provider credentials, MCP endpoints, plugin
-state, sessions, memories, абсолютные host paths и private host skills остаются
-на host. Подробнее:
-[Codex integration](.codex/README.md) и [Pi integration](.pi/README.md).
+`.codex/` — переносимый источник конфигурации для `CODEX_HOME`, а не автоматически
+загружаемая настройка проекта. `.pi/` содержит проектные настройки, роли и
+цепочки Pi. Общий каталог `skills/` остаётся единственным источником скриптов,
+схем и валидаторов. Данные авторизации, ключи провайдеров, MCP endpoints,
+состояние плагинов, сессии, память, абсолютные пути и личные skills в
+репозиторий не попадают. Подробнее: [интеграция Codex](.codex/README.md) и
+[интеграция Pi](.pi/README.md).
 
-## Поток
-
-1. Написать краткий human plan и вывести из него один `.tasks/<slug>/task.json`.
-2. Выбрать `flow_mode`: по умолчанию `fast`, `guarded` для approval и одного
-   advisory review Sol, либо `strict` только по явному запросу.
-3. Выполнить одну команду `flow_stage.py start`: проверить task/package, снять
-   context и baseline, отрендерить worker packet и вернуть один JSON bundle.
-4. После этого bundle объединить оставшиеся известные независимые read-only
-   tool calls. Зависимые calls, writes и checks выполнять последовательно.
-5. Выполнить worker и объявленные checks, затем запустить `flow_stage.py finish`:
-   он строит точные diff и inventory и проверяет `ofk.worker-result.v2`.
-6. NUL-delimited actual inventory имеет приоритет над допустимым расхождением
-   claimed files и добавляет warning. Actual write вне allowlist это hard failure.
-7. Для guarded или strict собрать один structured reviewer packet и выполнить
-   group gate. Результат: `accepted`, `needs_changes` или `incomplete`.
+## Общая схема
 
 ```mermaid
 flowchart TD
-    REQUEST["Запрос"] --> KIND{"Lookup или изменение?"}
-    KIND -->|Lookup| ATOMIC{"Один exact source?"}
+    REQUEST["Запрос"] --> KIND{"Поиск или изменение?"}
+    KIND -->|Поиск| ATOMIC{"Один точный источник?"}
     ATOMIC -->|Да| ANSWER["Ответ без изменений"]
-    ATOMIC -->|Нет| LOOKUP_EXPLORER["explorer\nbounded evidence"]
-    LOOKUP_EXPLORER --> SYNTH["Sol synthesis\nтолько critical spot-check"]
+    ATOMIC -->|Нет| LOOKUP_EXPLORER["explorer\nпути, строки, выдержки"]
+    LOOKUP_EXPLORER --> SYNTH["Sol собирает ответ\nи проверяет только критичное"]
     SYNTH --> ANSWER
-    KIND -->|Изменение| DISCOVERY{"Нетривиальная repo-задача?"}
-    DISCOVERY -->|Да: default prepass| CHANGE_EXPLORER["explorer\npaths + lines + excerpts"]
-    CHANGE_EXPLORER --> PLAN["Human plan\n.tasks/<slug>/plan.md"]
+    KIND -->|Изменение или ошибка| DISCOVERY{"Нетривиальная задача?"}
+    DISCOVERY -->|Да: предварительный проход| CHANGE_EXPLORER["explorer\nограниченный пакет фактов"]
+    CHANGE_EXPLORER --> PLAN["План для человека\n.tasks/<slug>/plan.md"]
     DISCOVERY -->|Нет| PLAN
-    PLAN --> PRECHECK{"Явный strict\npre-mortem?"}
+    PLAN --> PRECHECK{"Выбран strict\npre-mortem?"}
     PRECHECK -->|Нет| TASK["Один task JSON\n.tasks/<slug>/task.json"]
-    PRECHECK -->|Да| PREMORTEM["strict-premortem chain\nSol + DeepSeek"]
+    PRECHECK -->|Да| PREMORTEM["strict-premortem\nSol + DeepSeek"]
     PREMORTEM --> PREVERDICT{"Вердикт pre-mortem"}
-    PREVERDICT -->|BLOCK| STOP["Остановить с blocker"]
+    PREVERDICT -->|BLOCK| STOP["Остановиться и устранить блокер"]
     PREVERDICT -->|REVISE| PLAN
     PREVERDICT -->|PASS| TASK
 
     TASK --> MODE{"flow_mode"}
-    MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
-    MODE -->|guarded| APPROVAL["Approval gate"]
+    MODE -->|fast| START["flow_stage start\nконтекст + baseline + пакет"]
+    MODE -->|guarded| APPROVAL["Требуется approval"]
     MODE -->|strict| APPROVAL
-    APPROVAL -->|Pending| WAIT["Ждать явного approval"]
+    APPROVAL -->|Ожидание| WAIT["Ждать записанного approval"]
     APPROVAL -->|APPROVED| START
     WAIT --> APPROVAL
 
-    START --> BATCH["Batch независимых\nread-only calls"]
-    BATCH --> DISPATCH["Dispatch luna-worker"]
-    DISPATCH --> WORKER["Bounded package\nтолько allowlist"]
-    WORKER --> RESULT["worker result\nofk.worker-result.v2"]
-    RESULT --> CHECKS["Объявленные checks"]
-    CHECKS --> FINISH["flow_stage finish\ndiff + inventory + validation"]
-    FINISH -->|Fail| DEBUG["Одна hypothesis\nsame-owner retry delta"]
+    START --> BATCH["Объединить независимые\nоперации чтения"]
+    BATCH --> DISPATCH["Запустить luna-worker"]
+    DISPATCH --> WORKER["Ограниченный пакет\nтолько allowlist"]
+    WORKER --> RESULT["результат worker\nofk.worker-result.v2"]
+    RESULT --> CHECKS["Команды из task.json"]
+    CHECKS --> FINISH["flow_stage finish\ndiff + список файлов + проверка"]
+    FINISH -->|Ошибка| DEBUG["Одна гипотеза\nповтор с новыми данными"]
     DEBUG --> WORKER
-    FINISH -->|Pass| INTEGRATE["Integration"]
+    FINISH -->|Успех| INTEGRATE["Интеграция"]
 
-    INTEGRATE --> REVIEW{"Review по flow mode"}
-    REVIEW -->|fast: none| DONE["Готово"]
-    REVIEW -->|guarded: одна Sol| GUARDED["guarded-code-review chain"]
-    REVIEW -->|strict: paired| STRICT["strict-code-review chain\nSol + DeepSeek"]
-    GUARDED --> GROUP["Group validator"]
+    INTEGRATE --> REVIEW{"Нужен review?"}
+    REVIEW -->|fast: Sol Low| FASTREVIEW["fast-code-review\nSol Low simple"]
+    REVIEW -->|guarded: Sol + DeepSeek| GUARDED["guarded-code-review\nordinary"]
+    REVIEW -->|strict: Sol + DeepSeek + GLM| STRICT["strict-code-review\nstrong"]
+    FASTREVIEW --> GROUP
+    GUARDED --> GROUP["Групповой валидатор"]
     STRICT --> GROUP
     GROUP -->|accepted| DONE
-    GROUP -->|needs_changes| DISPOSITION{"Исправление входит в approved scope?"}
+    GROUP -->|needs_changes| DISPOSITION{"Исправление входит\nв утверждённые границы?"}
     DISPOSITION -->|Да| REMEDIATE["Исправить и проверить снова"]
     DISPOSITION -->|Нет / owner override| DONE
     GROUP -->|incomplete| STRICTGATE{"Явный strict --gate?"}
     STRICTGATE -->|Да| STOP
-    STRICTGATE -->|Нет: advisory warning| DONE
+    STRICTGATE -->|Нет: предупреждение| DONE
     REMEDIATE --> INTEGRATE
 
     classDef artifact fill:#e8eef7,stroke:#41658a,color:#16202a;
@@ -103,58 +209,13 @@ flowchart TD
     class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
     class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
-    class PREMORTEM,GUARDED,STRICT,GROUP review;
+    class PREMORTEM,FASTREVIEW,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```
 
-Fast не запускает внешний review. Strict сохраняет paired или pre-mortem lanes,
-но только после явного выбора. Проблемы reviewer и schema остаются честными
-warning или incomplete evidence и не превращаются в поддельный pass.
-
-## Операционные гарантии
-
-- Один stage-start bundle возвращает детерминированные task, package, baseline,
-  packet context, cwd, repository root, branch, HEAD и status. Эти факты не
-  перечитываются, пока write, conflict или resume не сделают их устаревшими.
-  Batch разрешён только для оставшихся известных независимых read-only calls;
-  зависимые calls, writes и checks остаются последовательными.
-- Один exact source читается напрямую. Более широкий repository search и сбор
-  evidence выполняет стандартный Luna `explorer`; каждая нетривиальная
-  repo-dependent задача по умолчанию получает prepass. Sol без нового approval
-  сам делит независимые questions и follow-up waves, доверяет cited routine
-  facts, не повторяет чтение и проверяет только critical, conflicting, uncertain,
-  security-sensitive evidence и final diff. `deepseek-explorer` только explicit
-  opt-in.
-- Один package может владеть несколькими тесно связанными файлами. Параллельны
-  только packages с непересекающимися write scope и contracts; у каждого target
-  один writer на wave. Sol управляет порядком, конфликтами и интеграцией.
-- Каждый acceptance criterion связан с declared check ID или deterministic
-  evidence location. Worker checks дают ранний feedback, а main flow проверяет
-  integrated state.
-- Failure streak принадлежит Sol. Task-owned failure сохраняет стабильные
-  fingerprint, hypothesis, evidence и reset reason; environment и transport
-  failures не увеличивают streak. Пятый одинаковый failure требует material
-  re-plan, если owner явно не отменил этот предел.
-- После compaction, restart или interruption перед следующей записью сверяются
-  plan, task/result state, current diff, NUL-delimited inventory и active
-  package. Это resume check, а не normal-path reconciliation infrastructure.
-- Review packet использует current task revision относительно captured baseline,
-  полный in-scope diff и evidence, объединённые один раз за integration или
-  remediation wave. Reviewer не делает semantic retries.
-- Strict external lanes используют один выбранный preflight pinned route без
-  model probes и переключения provider в процессе. Недостающая evidence даёт
-  `incomplete`.
-
-## Дисциплина Проверки
-
-Каждый check фиксирует точную command, task/revision/package identity, exit
-status и evidence location. После in-scope write затронутые checks запускаются
-заново: старый pass нельзя использовать как доказательство. Stable policy,
-tools, schemas и output contracts идут перед dynamic task, diff и evidence для
-cache-prefix hygiene. Dispatch привязан к одной строке: `Approval: APPROVED` или
-`Approval: OWNER_OVERRIDE`.
-
 ## Команды
+
+Запускайте команды из корня репозитория. Для обычного потока:
 
 ```bash
 python3 -B skills/writing-plans/scripts/flow_stage.py start \
@@ -172,30 +233,52 @@ python3 -B skills/writing-plans/scripts/flow_stage.py finish \
   --emit .tasks/<slug>/accepted.json
 ```
 
-`render_worker_packet.py`, `no_git_diff.py` и `validate_worker_result.py`
-остаются canonical lower-level primitives внутри stage facade; normal flow не
-вызывает их отдельно.
+После интеграции и проверок пакет для проверяющего собирается одной командой:
 
-`skills/handoff/scripts/no_git_diff.py` снимает baseline и публикует точный diff
-вместе с canonical changed-file inventory. Pi runner принимает raw JSON или
-один внешний `json` fence и отдельно публикует transport metadata. Схема review
-находится в `skills/code-reviewer/references/review-lane-result.v1.schema.json`;
-validator принимает результат quota через `--preflight`.
+```bash
+python3 skills/handoff/scripts/update_review_packet.py \
+  --packet .tasks/<slug>/reviewer.task.md --structured \
+  --contract .tasks/<slug>/task.json \
+  --worker-result .tasks/<slug>/accepted.json \
+  --diff .tasks/<slug>/current.diff
+```
 
-## Проверки
+`render_worker_packet.py` и `validate_worker_result.py` — внутренние части
+`flow_stage.py`; в обычном потоке их не вызывают отдельно. Для заранее
+объявленных UTF-8 файлов вне Git используется
+`skills/handoff/scripts/no_git_diff.py`: он сохраняет исходное состояние, строит
+единую разницу и публикует фактический список (`inventory`) изменённых файлов.
+Команда передачи сохраняет структуру документа, блок с разницей и неизменённые
+разделы, а файл заменяет атомарно.
 
-Все объявленные проверки запускаются из корня репозитория командами из
-`task.json`. Полный набор включает unittest discovery для writing-plans,
-handoff, code-reviewer, pi-worker, `tests/` и `tests/test_manifest.py`.
+## Объявленные проверки
 
-В kit намеренно нет lease service, deployment recovery и двусторонней передачи
-состояния host.
+Для быстрой проверки документации из корня репозитория запустите:
 
-`manifest.json` является единственным names-only inventory portable roles и
-skills. Role files описывают host integration; host должен предоставлять или
-адаптировать указанные модели и capabilities. Bundled checks покрывают
-deterministic scripts и policy structure. Browser validation и реальный вызов
-Pi-модели требуют подходящего host environment и этими checks не подтверждаются.
+```bash
+python3 -B tests/test_pi_overlay.py
+python3 -B tests/test_manifest.py
+git diff --check
+```
 
-Подробности: [orchestration](docs/ORCHESTRATION.md),
-[code review](docs/CODE_REVIEW.md) и [English README](README.md).
+Полный набор репозиторных проверок:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/writing-plans/scripts -p 'test_*.py' -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/handoff/scripts -p 'test_*.py' -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/code-reviewer/scripts -p 'test_*.py' -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/pi-worker/scripts -p 'test_*.py' -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_manifest.py
+```
+
+Эти проверки подтверждают работу детерминированных скриптов, структуру правил и
+manifest. Они не доказывают, что отдельно запускались браузерная проверка или
+реальная внешняя Pi-модель. В наборе намеренно нет механизмов аренды (leases),
+транзакционного развёртывания и восстановления и двусторонней синхронизации
+состояния машины пользователя.
+
+Подробные документы: [жизненный цикл](docs/ORCHESTRATION.md),
+[проверка изменений](docs/CODE_REVIEW.md),
+[запись о решениях](docs/CODEX_FLOW_REVIEW_RU.md) и
+[README на английском](README.md).

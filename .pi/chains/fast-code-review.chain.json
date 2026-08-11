@@ -1,0 +1,13 @@
+{
+  "name": "fast-code-review",
+  "description": "Run the mandatory Sol Low simple review lane after a fast worker check.",
+  "chain": [
+    {
+      "agent": "simple-code-reviewer",
+      "model": "openai-codex/gpt-5.6-sol:low",
+      "as": "sol",
+      "outputSchema": "skills/code-reviewer/references/review-lane-result.v1.schema.json",
+      "task": "Review the prepared fast task packet supplied as the task input. Consume only its exact target, diff, bounded evidence, and validation. Return one structured JSON result with kind code_review, mode simple, and lane sol. Do not rediscover, edit, invoke shell commands, delegate, or schedule a follow-up.\n\nPrepared task packet:\n{task}"
+    }
+  ]
+}

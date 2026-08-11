@@ -89,6 +89,30 @@ class WorkerPacketTests(unittest.TestCase):
         with self.assertRaisesRegex(renderer.PacketError, "canonical"):
             renderer.render_retry(self.task, "P1", self.retry, self.packet)
 
+    def test_initial_and_retry_share_the_pure_initial_renderer(self) -> None:
+        from unittest import mock
+
+        self.write_json(self.task, self.task_payload())
+        self.packet.write_text(renderer.render_contract_initial(self.task, "P1"), encoding="utf-8")
+        self.write_json(
+            self.retry,
+            {
+                "owner": "luna-worker",
+                "fingerprint": "C1|assertion|check.py",
+                "latest_validation_evidence": ["check.py: failed"],
+                "diff_reference": "stage/current.diff",
+                "revised_hypothesis": "The check used stale input",
+            },
+        )
+
+        with mock.patch.object(
+            renderer, "_render_initial_packet", wraps=renderer._render_initial_packet
+        ) as render_initial:
+            renderer.render_contract_initial(self.task, "P1")
+            renderer.render_retry(self.task, "P1", self.retry, self.packet)
+
+        self.assertEqual(render_initial.call_count, 2)
+
     def test_atomic_write_failure_preserves_existing_output(self) -> None:
         self.packet.write_text("accepted previous packet\n", encoding="utf-8")
         before = self.packet.read_bytes()

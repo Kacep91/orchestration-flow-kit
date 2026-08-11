@@ -28,6 +28,11 @@
         "thinking": "high",
         "acceptanceRole": "read-only"
       },
+      "simple-code-reviewer": {
+        "model": "openai-codex/gpt-5.6-sol",
+        "thinking": "low",
+        "acceptanceRole": "read-only"
+      },
       "premortem": {
         "model": "openai-codex/gpt-5.6-sol",
         "thinking": "high",

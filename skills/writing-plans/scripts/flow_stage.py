@@ -67,7 +67,8 @@ def _run_git(cwd: Path, *arguments: str) -> tuple[int, str]:
         )
     except OSError:
         return 127, ""
-    return process.returncode, os.fsdecode(process.stdout).strip()
+    # Preserve porcelain's leading status column on the first entry.
+    return process.returncode, os.fsdecode(process.stdout).rstrip("\r\n")
 
 
 def _status_paths(entries: list[str]) -> list[str]:
@@ -193,19 +194,38 @@ def _foreign_change_report(
     artifact_paths: list[str],
 ) -> dict[str, Any]:
     if not repository.get("available") or not start_repository or not start_repository.get("available"):
-        return {"status": "not_checked", "new_paths": []}
+        return {
+            "status": "not_checked",
+            "advisory": False,
+            "new_paths": [],
+            "head_moved": False,
+            "branch_changed": False,
+        }
 
     baseline_paths = set(start_repository.get("dirty_paths", []))
     current_paths = set(repository.get("dirty_paths", []))
     ignored_paths = set(package["scope"]["write_allowlist"])
     ignored_paths.update(_relative_artifact_paths(artifact_paths, Path(repository["root"])))
     new_paths = sorted((current_paths - baseline_paths) - ignored_paths)
+    baseline_head = start_repository.get("head")
+    current_head = repository.get("head")
+    baseline_branch = start_repository.get("branch")
+    current_branch = repository.get("branch")
+    head_moved = bool(baseline_head and current_head and baseline_head != current_head)
+    branch_changed = bool(baseline_branch and current_branch and baseline_branch != current_branch)
     return {
         "status": "checked",
+        "advisory": bool(new_paths or head_moved or branch_changed),
         "baseline_paths": sorted(baseline_paths),
         "current_paths": sorted(current_paths),
         "ignored_paths": sorted(ignored_paths),
         "new_paths": new_paths,
+        "baseline_head": baseline_head,
+        "current_head": current_head,
+        "head_moved": head_moved,
+        "baseline_branch": baseline_branch,
+        "current_branch": current_branch,
+        "branch_changed": branch_changed,
     }
 
 
@@ -319,6 +339,8 @@ def start_stage(
         "package_id": package["id"],
         "repository": {
             "available": repository["available"],
+            "branch": repository["branch"],
+            "head": repository["head"],
             "dirty_paths": list(repository["dirty_paths"]),
         },
         "artifacts": {name: _path_key(path) for name, path in artifacts.items() if name != "telemetry"},
@@ -393,12 +415,6 @@ def finish_stage(
         package,
         artifact_paths,
     )
-    if foreign_changes.get("new_paths"):
-        raise StageError(
-            "new foreign worktree changes detected: "
-            + ", ".join(foreign_changes["new_paths"])
-        )
-
     with _working_directory(repository_root):
         _ensure_distinct_artifacts(contract_path, package, artifacts)
         no_git_diff.build_diff(targets, baseline_path, diff_path)

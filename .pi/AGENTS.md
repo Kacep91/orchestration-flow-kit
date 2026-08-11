@@ -41,12 +41,15 @@ repository is the active project.
 ## Flow Modes
 
 - `fast` is the default. Dispatch one `luna-worker` package, run its declared
-  checks, validate `ofk.worker-result.v2`, and do not dispatch review.
+  checks, validate `ofk.worker-result.v2`, and run the mandatory Sol Low
+  `simple-code-reviewer` lane in simple wire mode.
 - `guarded` dispatches the worker and then the saved
-  `guarded-code-review` chain for one advisory Sol lane.
-- `strict` is explicit only. Use `strict-code-review` for paired Sol and
-  DeepSeek review lanes, or `strict-premortem` for the paired pre-mortem before
-  final-plan preparation. Missing external evidence is incomplete, not a pass.
+  `guarded-code-review` chain for Sol High plus DeepSeek V4 Pro Max in ordinary
+  wire mode.
+- `strict` is explicit only. Use `strict-code-review` for Sol High, DeepSeek
+  V4 Pro Max, and GLM 5.2 Max in strong wire mode, or `strict-premortem` for the
+  separate Sol plus DeepSeek pre-mortem group. Missing external evidence is
+  incomplete, not a pass.
 
 Sol owns classification, approval, routing, integration, and final decisions.
 Child roles consume one bounded packet and never delegate.
@@ -66,9 +69,9 @@ the integrated state and protects foreign changes.
 `explorer` is the default read-only search and evidence role. `luna-worker` owns
 one behavior package from bounded package discovery through focused checks and
 its local fix loop; it does not repeat a supplied broad evidence search.
-`luna-fast-worker` is only for tightly bounded mechanical work. `code-reviewer`
-and `premortem` are read-only packet-first roles. Saved chains provide routing;
-fast flow intentionally has no review chain.
+`luna-fast-worker` is only for tightly bounded mechanical work. `code-reviewer`,
+`simple-code-reviewer`, and `premortem` are read-only packet-first roles. Saved
+chains provide routing for each review lane.
 
 ## Canonical Artifacts
 
@@ -95,8 +98,9 @@ The complete lifecycle is `start -> worker -> declared checks -> finish`.
 reviewer packet is prepared. Record check command, identity, exit status, and
 evidence provenance; rerun affected checks after every in-scope write. Keep
 stable role policy and schemas before dynamic task and diff content for
-cache-prefix hygiene, and bind dispatch to one line: `Approval: APPROVED` or
-`Approval: OWNER_OVERRIDE`.
+cache-prefix hygiene. Fast dispatch has no magic approval wording; guarded and
+strict record an already-given owner instruction as `APPROVED` or
+`OWNER_OVERRIDE` in the task contract.
 
 ## Native Invocation
 
@@ -105,7 +109,7 @@ cache-prefix hygiene, and bind dispatch to one line: `Approval: APPROVED` or
   user explicitly named it. Sol may launch additional independent explorers or
   a targeted follow-up wave whenever the evidence packet exposes a concrete gap.
 - Fast: call `subagent({ agent: "luna-worker", task: <rendered packet>,
-  async: true })`; no review chain follows successful checks.
+  async: true })`; after successful checks, run `fast-code-review`.
 - Guarded: after accepted worker output and focused checks, run
   `/run-chain guarded-code-review -- <prepared reviewer packet>`.
 - Strict review: run `/run-chain strict-code-review -- <prepared reviewer

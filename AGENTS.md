@@ -59,12 +59,16 @@
 - The human plan produces one `.tasks/<slug>/task.json`; do not create a second
   approval copy. `flow_mode` defaults to `fast` and is one of `fast`, `guarded`,
   or `strict`.
-- `fast` is the normal path: one worker, one structured worker result, and the
-  declared checks. It does not dispatch external review.
-- `guarded` requires approval and one advisory Sol review. Findings are
-  returned as `needs_changes` or warnings; they are not disguised as a pass.
-- `strict` is opt-in only and may use paired pre-mortem/review lanes. Missing or
-  malformed reviewer evidence is `incomplete`, not a successful review.
+- `fast` is the normal path: one worker, one structured worker result, the
+  declared checks, and the mandatory Sol Low `simple-code-reviewer` lane in
+  simple wire mode.
+- `guarded` records approval and runs Sol High plus DeepSeek V4 Pro Max in
+  ordinary wire mode. Findings are returned as `needs_changes` or warnings;
+  they are not disguised as a pass.
+- `strict` is opt-in only and code review runs Sol High, DeepSeek V4 Pro Max,
+  and GLM 5.2 Max in strong wire mode. Strict pre-mortem remains a separate Sol
+  plus DeepSeek group. Missing or malformed reviewer evidence is `incomplete`,
+  not a successful review.
 - Atomic lookup is allowed only for one exact authoritative source and a
   deterministic fact. Ambiguity, synthesis, or multiple sources escalates to
   the normal read-only explorer path.
@@ -139,19 +143,21 @@
 ## Hard Boundaries
 
 Hard failures are limited to identity mismatch, path containment or symlink
-escape, actual writes outside the allowlist, false passed checks, foreign-change
-violation, and security, data-loss, or destructive operations without consent.
+escape, actual writes outside the allowlist, false passed checks, and security,
+data-loss, or destructive operations without consent. New unrelated worktree
+paths and HEAD movement are advisory telemetry.
 Reviewer findings, optional schema fields, provider gaps, and verdict formatting
 are represented as structured warnings, `needs_changes`, or `incomplete`.
 
 ## Review Gate
 
-- Fast changes skip external review.
-- Guarded changes use one Sol advisory lane after checks. A finding remains
-  visible and may yield `needs_changes`; owner override may waive the gate only
-  when recorded honestly.
-- Strict review is a paired/pre-mortem lane group selected explicitly by the
-  user. The group preflight is the source of route and pinned model identity,
+- Fast changes use the mandatory Sol Low `simple-code-reviewer` lane in simple
+  wire mode.
+- Guarded changes use Sol High plus DeepSeek V4 Pro Max in ordinary wire mode
+  after checks. A finding remains visible and may yield `needs_changes`.
+- Strict code review uses Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in
+  strong wire mode. Strict pre-mortem remains a separate Sol plus DeepSeek
+  group. The group preflight is the source of route and pinned model identity,
   and the group command is the single acceptance decision.
 - One preflight selects the strict route once. Do not probe models, retry a
   semantic review automatically, or switch providers mid-flight. Provider or
@@ -180,5 +186,6 @@ are represented as structured warnings, `needs_changes`, or `incomplete`.
 - Keep stable policy, tools, schemas, and output contracts before dynamic task,
   diff, and evidence content. This is cache-prefix hygiene, not an acceptance
   guarantee.
-- Bind dispatch to one explicit line, `Approval: APPROVED` or
-  `Approval: OWNER_OVERRIDE`; do not infer approval from stale artifacts.
+- Fast dispatch needs no magic approval wording. Guarded and strict record an
+  already-given owner instruction as `APPROVED` or `OWNER_OVERRIDE`; do not
+  infer approval from stale artifacts.

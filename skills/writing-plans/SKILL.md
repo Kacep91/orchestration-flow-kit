@@ -18,10 +18,12 @@ identity, revision, goal, package allowlist, declared checks, and optional
 `strict`. Do not create an approved-contract clone or compare two contract
 documents.
 
-`fast` runs the worker, canonical worker-result validation, and checks. It does
-not dispatch external review. `guarded` requires approval and one advisory Sol
-review. `strict` is reserved for an explicit request and may dispatch paired or
-pre-mortem lanes.
+`fast` runs the worker, canonical worker-result validation, checks, and the
+mandatory Sol Low `simple-code-reviewer` lane in simple wire mode. `guarded`
+runs Sol High plus DeepSeek V4 Pro Max in ordinary wire mode. `strict` is
+reserved for an explicit request and runs Sol High, DeepSeek V4 Pro Max, and
+GLM 5.2 Max in strong wire mode, while strict pre-mortem remains a separate Sol
+plus DeepSeek premortem group.
 
 ## Worker Packet And Result
 
@@ -74,8 +76,9 @@ Each check evidence entry names the exact command, task/revision/package
 identity, exit status, and its evidence location. After any in-scope write,
 rerun affected checks instead of carrying forward a stale pass. Keep stable
 policy, tools, schemas, and output contracts before dynamic task, diff, and
-evidence content for cache-prefix hygiene. Bind approval to one line:
-`Approval: APPROVED` or `Approval: OWNER_OVERRIDE`.
+evidence content for cache-prefix hygiene. Fast needs no magic approval
+wording; guarded and strict record an already-given owner instruction in the
+task contract as `APPROVED` or `OWNER_OVERRIDE`.
 
 ## Evidence
 

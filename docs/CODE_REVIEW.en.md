@@ -1,83 +1,130 @@
-# Code Review
+# Change Review
 
-Review is proportional to the selected flow mode, not a second planning
-system.
+Review is not a second planning system. It checks one completed task revision:
+whether the result stays within the approved boundaries, whether related
+behavior still works, and whether the evidence is sufficient. A reviewer should
+not reconstruct the task from chat history or read the whole repository without
+a reason.
 
-## Modes
+## When Review Runs
 
-| Flow | Review | Decision |
+| Mode | What happens | Possible result |
 | --- | --- | --- |
-| `fast` | none | worker result and checks are sufficient |
-| `guarded` | one advisory Sol lane after approval | `accepted`, `needs_changes`, or `incomplete` |
-| `strict` | explicitly requested paired or pre-mortem lanes | exact group gate |
+| `fast` | Mandatory Sol Low `simple-code-reviewer` lane in wire mode `simple`. | `accepted`, `needs_changes`, or `incomplete` |
+| `guarded` | Sol High plus DeepSeek V4 Pro Max in wire mode `ordinary`. | `accepted`, `needs_changes`, or `incomplete` |
+| `strict` | Sol High plus DeepSeek V4 Pro Max plus GLM 5.2 Max in wire mode `strong`; pre-mortem is separate. | The group validator's decision |
 
-The owner may waive a local gate, but the evidence is recorded as
-`SKIPPED_BY_OWNER` or `OWNER_OVERRIDE`, never as a forged pass.
+Here a **lane** means one selected reviewer execution, and **wire mode** means
+the result protocol that lane must use. The owner may explicitly waive a local
+review step. That decision is recorded as `OWNER_OVERRIDE` or
+`SKIPPED_BY_OWNER`, never as `PASS`.
 
-## Packet
+## What The Reviewer Receives
 
-The packet is prepared deterministically from one task JSON, the canonical
-worker result, the exact diff, validation evidence, and task-specific context.
-Reviewers are read-only and consume only that packet. Findings lead the report,
-are ordered by severity, and name a concrete location, risk, evidence, and
-smallest first fix.
+The reviewer receives one prepared packet containing:
 
-The group validator is the single acceptance command. It reads quota `--preflight`
-directly, checks route and pinned models, requires the exact selected lane set,
-and reports stable warnings for missing, invalid, or unexpected lanes. A
-reviewer or provider problem is `incomplete`; a finding is `needs_changes`.
+- `task_id`, `revision`, package, and permitted change scope;
+- acceptance criteria and explicitly excluded work;
+- the accepted worker result in `ofk.worker-result.v2` format;
+- the actual changed files and the complete in-scope diff;
+- exact check commands, exit codes, and evidence locations;
+- relevant contracts, callers, and tests;
+- browser evidence or an explicit `NOT APPLICABLE`;
+- known gaps and remaining risks.
 
-The structural source is
-`skills/code-reviewer/references/review-lane-result.v1.schema.json`. The Python
-validator owns only semantic relationships, verdict consistency, transport,
-preflight, and group status.
+The reviewer is read-only. Every finding must identify a location, a concrete
+risk, supporting evidence, and the smallest reasonable first fix. Findings are
+ordered by severity. Unverified assumptions and matters of taste must not become
+findings.
 
-### Diff First, Not Diff Only
+The packet is built by `skills/handoff/scripts/update_review_packet.py`. Machine-
+owned sections come from the task JSON, accepted result, and diff; task-specific
+context is supplied separately. The updater preserves the file's structure and
+unchanged sections and publishes the update atomically.
 
-The review boundary is the complete current in-scope diff against the task's
-captured baseline. It excludes unrelated and previously accepted changes while
-keeping every addition and deletion caused by the current revision. The packet
-adds bounded contracts, callers, tests, and risk context; it does not ask the
-reviewer to rediscover the task from the repository or full chat history.
+## The Exact Review Boundary
 
-For Git targets, use the exact task diff. For explicitly declared UTF-8 targets
-outside Git, capture a pre-edit baseline and emit one exact unified diff with
-`no_git_diff.py`. Actual changed-file inventory remains canonical.
+The reviewer starts with the diff but is not limited to it. The target is the
+current task revision against the baseline captured before the work. It includes
+every addition and deletion from that revision; unrelated and previously
+accepted changes are excluded.
 
-### Packet Evidence
+To understand the consequences of the diff, the packet also includes only the
+necessary contracts, callers, tests, and risk information. This makes behavioral
+review possible without asking the reviewer to repeat a full repository search.
 
-One packet is assembled after integration, focused checks, and applicable
-browser validation. It contains task identity and scope, completed package
-behavior, actual change inventory, relevant contracts and callers, the complete
-diff, exact validation results, browser evidence or a reason it is not
-applicable, residual risks, and the review contract.
+For Git targets, use the exact task diff. For explicitly declared UTF-8 files
+outside Git, capture a baseline first; then `no_git_diff.py` creates the unified
+diff and actual changed-file inventory. The computed inventory is the source of
+truth.
 
-Every acceptance criterion maps to a declared check ID or deterministic packet
-location. Evidence is coalesced once per integration or remediation wave and the
-same packet is updated atomically. Reviewers are read-only and do not retry
-semantically; findings return to the main flow for disposition and targeted
-validation.
+## How Criteria Map To Evidence
 
-### Strict Transport
+Every acceptance criterion must point to a check ID or an unambiguous evidence
+location in the plan, result, diff, or reviewer packet. No separate duplicate
+evidence schema is needed for this relationship.
 
-Strict review uses one preflight-selected route and pinned model identities for
-the whole group. It does not probe models, retry failed semantic reviews, or
-switch providers mid-flight. Missing, malformed, or unavailable lane evidence
-is `incomplete`, never a fabricated pass. `--gate` turns that structured status
-into a nonzero process gate only when strict gating was explicitly selected.
+The packet is assembled after integration, declared checks, and browser
+validation when applicable. Evidence is coalesced once for each integration or
+remediation wave. The reviewer does not try to repair an external model's
+response and does not launch a semantic review retry. Findings return to the
+main flow, where Sol decides whether a fix stays within the approved scope and
+then reruns only the affected checks.
 
-## Hard Boundaries
+## Group Validator
 
-Identity, scope, security, data-loss, destructive consent, foreign-change, and
-actual allowlist violations remain hard failures. Optional fields, provider
-gaps, and verdict spelling do not weaken those boundaries and are returned as
-warnings.
+`validate_review_lane_result.py group` is the one command that combines the
+results from the selected reviewer lanes. It:
 
-### Validation Provenance
+- accepts preflight output and checks the selected route and models;
+- requires exactly the lane set selected for the mode;
+- reports missing, invalid, and unexpected lanes;
+- computes the verdict from the findings instead of trusting the submitted word;
+- returns the structured status `accepted`, `needs_changes`, or `incomplete`.
 
-The validation ledger records the exact command, task/revision/package identity,
-exit status, and evidence location. A changed in-scope revision reruns affected
-checks; stale passes do not carry forward. Stable policy, tools, schemas, and
-output contracts stay before dynamic task, diff, and evidence content for
-cache-prefix hygiene. Dispatch binds to one explicit approval line:
-`Approval: APPROVED` or `Approval: OWNER_OVERRIDE`.
+The JSON Schema at
+`skills/code-reviewer/references/review-lane-result.v1.schema.json` defines the
+result structure. The Python validator checks semantic relationships, transport,
+preflight, and the group result. An unknown optional field produces a warning
+but does not weaken mandatory boundaries.
+
+## Strict Mode Details
+
+One preflight fixes the route and exact models for the whole group in advance.
+After that, the flow does not try other models, switch providers during the run,
+or perform an automatic semantic-review retry.
+
+If a lane is missing, unavailable, or returns invalid JSON, the group is
+`incomplete`, not a fabricated success. The `--gate` flag turns that structured
+status into a nonzero process exit only when an explicit blocking strict check
+was selected.
+
+The Pi runner is responsible only for one isolated model call and its transport
+metadata. Successful response delivery does not mean that the substantive review
+was accepted.
+
+## What Always Blocks Acceptance
+
+Regardless of mode, these boundaries cannot be softened:
+
+- a `task/revision/package` mismatch;
+- a path or symlink escaping the permitted boundaries;
+- an actual write outside the allowlist;
+- a false `passed` check status;
+- a security violation or data-loss risk;
+- a destructive operation without the required user consent.
+
+External reviewer problems, optional fields, and verdict spelling are returned as
+warnings, `needs_changes`, or `incomplete`; they do not remove these boundaries.
+
+## Check Evidence
+
+For every check, record the exact command, `task/revision/package`, exit code,
+and evidence location. After a file changes, rerun every affected check; an old
+successful result is no longer evidence for the current state.
+
+Keep stable policy, tools, schemas, and result formats earlier in the context
+than dynamic task and diff data. This improves prefix-cache reuse, but cache
+presence proves nothing by itself. `fast` needs no magic approval wording; for
+`guarded` and `strict`, an already-given owner instruction is recorded in the
+task contract as `APPROVED` or `OWNER_OVERRIDE`.

@@ -310,7 +310,14 @@ class ReviewLaneValidationTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "APPROVED")
 
     def test_fast_guarded_and_strict_flow_statuses(self) -> None:
-        fast = validator.validate_group({"task_id": TASK_ID, "revision": 1, "mode": "fast"})
+        fast = validator.validate_group(
+            {
+                "task_id": TASK_ID,
+                "revision": 1,
+                "mode": "fast",
+                "lanes": {"sol": {"report": _report(kind="code_review", mode="simple")}},
+            }
+        )
         self.assertEqual(fast["status"], "accepted")
 
         guarded = validator.validate_group(
@@ -318,7 +325,16 @@ class ReviewLaneValidationTests(unittest.TestCase):
                 "task_id": TASK_ID,
                 "revision": 1,
                 "mode": "guarded",
-                "lanes": {"sol": {"report": _report(kind="code_review", mode="simple")}},
+                "route": "opencode",
+                "lanes": {
+                    "sol": {"report": _report(kind="code_review", mode="ordinary")},
+                    "deepseek": {
+                        "report": _report(
+                            kind="code_review", mode="ordinary", lane="deepseek"
+                        ),
+                        "metadata": _metadata("deepseek"),
+                    },
+                },
             }
         )
         self.assertEqual(guarded["status"], "accepted")
@@ -326,7 +342,7 @@ class ReviewLaneValidationTests(unittest.TestCase):
             {
                 "task_id": TASK_ID,
                 "revision": 1,
-                "mode": "strict",
+                "mode": "premortem",
                 "route": "direct",
                 "lanes": {
                     "sol": {"report": _report(kind="pre_mortem", mode="premortem")},
@@ -337,7 +353,7 @@ class ReviewLaneValidationTests(unittest.TestCase):
                 },
             }
         )
-        self.assertEqual(strict["status"], "accepted")
+        self.assertEqual(strict["status"], "PASS")
         self.assertEqual(strict["kind"], "pre_mortem")
 
         strict_review = validator.validate_group(
@@ -345,14 +361,18 @@ class ReviewLaneValidationTests(unittest.TestCase):
                 "task_id": TASK_ID,
                 "revision": 1,
                 "mode": "strict",
-                "route": "direct",
+                "route": "opencode",
                 "lanes": {
-                    "sol": {"report": _report(kind="code_review", mode="ordinary")},
+                    "sol": {"report": _report(kind="code_review", mode="strong")},
                     "deepseek": {
                         "report": _report(
-                            kind="code_review", mode="ordinary", lane="deepseek"
+                            kind="code_review", mode="strong", lane="deepseek"
                         ),
-                        "metadata": _metadata("deepseek", "direct"),
+                        "metadata": _metadata("deepseek"),
+                    },
+                    "glm": {
+                        "report": _report(kind="code_review", mode="strong", lane="glm"),
+                        "metadata": _metadata("glm"),
                     },
                 },
             }
@@ -360,7 +380,7 @@ class ReviewLaneValidationTests(unittest.TestCase):
         self.assertEqual(strict_review["status"], "accepted")
         self.assertEqual(strict_review["kind"], "code_review")
 
-    def test_strict_group_rejects_mixed_review_and_premortem_shapes(self) -> None:
+    def test_strict_group_requires_strong_wire_mode(self) -> None:
         result = validator.validate_group(
             {
                 "task_id": TASK_ID,
@@ -377,7 +397,7 @@ class ReviewLaneValidationTests(unittest.TestCase):
             }
         )
         self.assertEqual(result["status"], "incomplete")
-        self.assertTrue(any("strict lanes must agree" in warning for warning in result["warnings"]))
+        self.assertTrue(any("report.mode does not match expected mode" in warning for warning in result["warnings"]))
 
     def test_simple_group_requires_the_native_route(self) -> None:
         result = validator.validate_group(
@@ -473,7 +493,7 @@ class ReviewLaneValidationTests(unittest.TestCase):
             },
         )
 
-    def test_direct_strong_group_is_degraded_but_complete_without_glm(self) -> None:
+    def test_direct_strong_group_is_incomplete_without_glm(self) -> None:
         group = {
             "task_id": TASK_ID,
             "revision": 1,
@@ -491,12 +511,14 @@ class ReviewLaneValidationTests(unittest.TestCase):
             },
         }
         result = validator.validate_group(group)
-        self.assertTrue(result["complete"])
+        self.assertFalse(result["complete"])
         self.assertTrue(result["degraded"])
-        self.assertEqual(result["required_lanes"], ["sol", "deepseek"])
+        self.assertEqual(result["required_lanes"], ["sol", "deepseek", "glm"])
         self.assertEqual(result["accepted_lanes"], ["sol", "deepseek"])
+        self.assertIn("glm: missing required lane", result["warnings"])
+        self.assertIn("group: route direct is invalid for mode strong", result["warnings"])
 
-    def test_direct_strong_rejects_an_unexpected_glm_lane(self) -> None:
+    def test_direct_strong_is_incomplete_even_with_all_lanes(self) -> None:
         group = {
             "task_id": TASK_ID,
             "revision": 1,
@@ -517,10 +539,10 @@ class ReviewLaneValidationTests(unittest.TestCase):
         }
         result = validator.validate_group(group)
         self.assertFalse(result["complete"])
-        self.assertEqual(result["accepted_lanes"], ["sol", "deepseek"])
+        self.assertEqual(result["accepted_lanes"], ["sol", "deepseek", "glm"])
         self.assertEqual(
             validator.LAST_GROUP_DIAGNOSTICS,
-            ("glm: unexpected lane; exact required set is sol,deepseek",),
+            ("group: route direct is invalid for mode strong",),
         )
 
     def test_group_uses_authoritative_preflight_models(self) -> None:

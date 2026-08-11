@@ -11,10 +11,12 @@ packet is structured `incomplete` evidence.
 
 ## Flow Modes
 
-`fast` has no external review. `guarded` uses one advisory Sol lane after
-checks and approval. `strict` is opt-in and uses only the explicitly selected
-paired or pre-mortem lanes. The group validator is the one group decision; it
-uses the route and pinned models from `--preflight` when supplied.
+`fast` uses the mandatory Sol Low `simple-code-reviewer` lane in simple wire
+mode. `guarded` uses Sol High plus DeepSeek V4 Pro Max in ordinary wire mode.
+`strict` uses Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in strong wire mode;
+strict pre-mortem remains the separate Sol plus DeepSeek premortem group. The
+group validator is the one group decision; it uses the route and pinned models
+from `--preflight` when supplied.
 
 Review status is one of `accepted`, `needs_changes`, or `incomplete`. Findings,
 provider gaps, optional fields, and verdict normalization remain visible in

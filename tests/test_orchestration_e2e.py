@@ -125,7 +125,7 @@ class OrchestrationLifecycleTests(unittest.TestCase):
                 "task_id": "e2e-task",
                 "revision": 4,
                 "round": 1,
-                "mode": "simple",
+                "mode": "ordinary",
                 "lane": "sol",
                 "findings": [],
                 "verdict": "APPROVED",
@@ -136,14 +136,39 @@ class OrchestrationLifecycleTests(unittest.TestCase):
                     "revision": 4,
                     "round": 1,
                     "mode": "guarded",
-                    "route": "native",
-                    "lanes": {"sol": {"report": report}},
+                    "route": "opencode",
+                    "lanes": {
+                        "sol": {"report": report},
+                        "deepseek": {
+                            "report": {
+                                **report,
+                                "lane": "deepseek",
+                            },
+                            "metadata": {
+                                "status": "success",
+                                "exit_code": 0,
+                                "output_published": True,
+                                "model": "opencode-go/deepseek-v4-pro",
+                                "response": {
+                                    "api": "pi-messages",
+                                    "provider": "opencode-go",
+                                    "model": "deepseek-v4-pro",
+                                    "stopReason": "stop",
+                                },
+                            },
+                        },
+                    },
                 }
             )
             self.assertEqual(gate["status"], "accepted")
 
             fast = review_validator.validate_group(
-                {"task_id": "e2e-task", "revision": 4, "mode": "fast"}
+                {
+                    "task_id": "e2e-task",
+                    "revision": 4,
+                    "mode": "fast",
+                    "lanes": {"sol": {"report": {**report, "mode": "simple"}}},
+                }
             )
             self.assertEqual(fast["status"], "accepted")
 

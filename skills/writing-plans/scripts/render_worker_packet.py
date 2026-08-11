@@ -351,6 +351,14 @@ def render_contract_initial(contract_path: Path, package_id: str) -> str:
     """Render one package from the single plan-derived task JSON."""
 
     contract, package = _package_for_rendering(contract_path, package_id)
+    return _render_initial_packet(contract, package)
+
+
+def _render_initial_packet(
+    contract: Mapping[str, Any], package: Mapping[str, Any]
+) -> str:
+    """Build the canonical initial packet from already-loaded task data."""
+
     return (
         _render_contract_header(contract, package, retry=False)
         + "## Worker Package\n\n"
@@ -409,11 +417,7 @@ def render_retry(
     """Render a retry only when its authoritative initial packet is canonical."""
 
     contract, package = _package_for_rendering(contract_path, package_id)
-    canonical = (
-        _render_contract_header(contract, package, retry=False)
-        + "## Worker Package\n\n"
-        + _render_package_body(package, contract["acceptance_criteria"])
-    )
+    canonical = _render_initial_packet(contract, package)
     if _read_initial_package(initial_package_path) != canonical:
         raise PacketError("initial package does not exactly match the canonical package")
     normalized = _normalize_retry(read_json(retry_input_path), expected_owner=package["owner"])
