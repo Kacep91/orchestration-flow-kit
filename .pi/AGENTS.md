@@ -51,6 +51,12 @@ repository is the active project.
 Sol owns classification, approval, routing, integration, and final decisions.
 Child roles consume one bounded packet and never delegate.
 
+Run `skills/writing-plans/scripts/flow_stage.py start` once for the stage
+context bundle. After it returns, batch remaining known-independent read-only
+tool calls; dependent calls, writes, and checks remain sequential. Do not reread
+stage-covered repository or task facts unless they conflict, become stale after
+a write, or execution resumes. The facade does not execute arbitrary commands.
+
 Packages may span tightly coupled files. Parallel packages require disjoint
 write scopes and contracts, with one writer per target per wave. Sol verifies
 the integrated state and protects foreign changes.
@@ -77,10 +83,20 @@ the stable fingerprint, hypothesis, evidence, and reset reason and stays with
 the same owner; the fifth matching failure requires a material re-plan unless
 the owner explicitly overrides that limit.
 
-Use the root `skills/writing-plans/scripts/render_worker_packet.py`,
-`skills/writing-plans/scripts/validate_worker_result.py`,
-`skills/handoff/scripts/update_review_packet.py`, and
-`skills/code-reviewer/scripts/validate_review_lane_result.py` as applicable.
+Use the root `skills/writing-plans/scripts/flow_stage.py` facade for normal
+stage start and finish. Its lower-level `render_worker_packet.py` and
+`validate_worker_result.py`, plus
+`skills/handoff/scripts/update_review_packet.py` and
+`skills/code-reviewer/scripts/validate_review_lane_result.py`, remain canonical
+for primitive maintenance and review work.
+
+The complete lifecycle is `start -> worker -> declared checks -> finish`.
+`finish` builds the exact diff and NUL-delimited actual inventory before any
+reviewer packet is prepared. Record check command, identity, exit status, and
+evidence provenance; rerun affected checks after every in-scope write. Keep
+stable role policy and schemas before dynamic task and diff content for
+cache-prefix hygiene, and bind dispatch to one line: `Approval: APPROVED` or
+`Approval: OWNER_OVERRIDE`.
 
 ## Native Invocation
 

@@ -29,7 +29,7 @@ class ManifestTests(unittest.TestCase):
                 )
 
         agent_names = {
-            path.stem for path in (ROOT / "agents").glob("*.toml")
+            path.stem for path in (ROOT / ".codex" / "agents").glob("*.toml")
         }
         skill_names = {
             path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md")
@@ -42,6 +42,9 @@ class ManifestTests(unittest.TestCase):
             set().union(*(set(names) for names in manifest["skills"].values())),
             skill_names,
         )
+        self.assertEqual(list((ROOT / "agents").glob("*.toml")), [])
+        self.assertFalse((ROOT / ".codex" / "skills").exists())
+        self.assertTrue((ROOT / "skills" / "writing-plans" / "scripts").is_dir())
 
 
 if __name__ == "__main__":

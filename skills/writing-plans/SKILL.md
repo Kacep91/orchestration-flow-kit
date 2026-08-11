@@ -25,7 +25,8 @@ pre-mortem lanes.
 
 ## Worker Packet And Result
 
-Render one package directly from the task JSON:
+`flow_stage.py start` normally invokes the lower-level renderer. Call it
+directly only when working on the primitive itself:
 
 ```bash
 python3 -B skills/writing-plans/scripts/render_worker_packet.py \
@@ -37,8 +38,9 @@ Retries use the same task and owner plus a delta containing the latest failure,
 evidence, hypothesis, and diff. The delta cannot replace identity, scope, or
 checks. It contains no worker retry count.
 
-The worker returns exactly one `ofk.worker-result.v2` JSON object. Validate it
-against the task and the NUL-delimited baseline inventory:
+The worker returns exactly one `ofk.worker-result.v2` JSON object. Normal flow
+uses `flow_stage.py finish`; the lower-level validator remains available for
+focused maintenance:
 
 ```bash
 python3 -B skills/writing-plans/scripts/validate_worker_result.py \
@@ -52,6 +54,28 @@ claimed-file mismatch and adds a warning. An actual path outside the package
 allowlist, an identity mismatch, a symlink escape, a false passed check, or a
 security/data-loss/destructive operation is a hard failure. Reviewer and
 optional schema problems are warnings, `needs_changes`, or `incomplete`.
+
+## Stage Context And Tool Flow
+
+Use the canonical `flow_stage.py start` facade once to validate the task and
+package, capture cwd/git/task context and the package baseline, render the full
+worker prompt, register the named logical stage, and emit one JSON bundle. After
+that bundle, batch remaining known-independent read-only tool calls. Do not
+reread stage-covered facts unless they conflict, become stale after a write, or
+execution resumes. Dependent calls, writes, and checks remain sequential. The
+facade does not execute arbitrary commands.
+
+Finish with `flow_stage.py finish` to build the exact diff and NUL-delimited
+inventory and validate the worker result through the existing modules.
+
+## Validation Provenance
+
+Each check evidence entry names the exact command, task/revision/package
+identity, exit status, and its evidence location. After any in-scope write,
+rerun affected checks instead of carrying forward a stale pass. Keep stable
+policy, tools, schemas, and output contracts before dynamic task, diff, and
+evidence content for cache-prefix hygiene. Bind approval to one line:
+`Approval: APPROVED` or `Approval: OWNER_OVERRIDE`.
 
 ## Evidence
 

@@ -33,9 +33,12 @@ lines, короткие raw excerpts, facts, inferences, unknowns и confidence.
 final integrated diff. `deepseek-explorer` не подставляется автоматически и
 доступен только как explicit opt-in.
 
-Tracked overlay `.pi/` предоставляет native roles и saved chains. Общие Python
-tools и schemas остаются canonical в `skills/`; overlay не добавляет installer,
-sync и дублирующее дерево scripts.
+Tracked directory `.codex/` является source material для merge в host
+`CODEX_HOME`; он не загружается автоматически из project. Pi загружает trusted
+project `.pi/settings.json` с package и flow role overrides. Host auth и
+доступность provider остаются внешними. Общие Python tools и schemas остаются
+canonical в `skills/` и намеренно не копируются, потому что private host skills
+исключены.
 
 ## Подробная схема
 
@@ -60,21 +63,21 @@ flowchart TD
     PMV -->|PASS| TASK
 
     TASK --> MODE{"flow_mode"}
-    MODE -->|fast| WORK["luna-worker\nбез external review"]
+    MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
     MODE -->|guarded| GATE["Требуется approval"]
     MODE -->|strict| GATE
     GATE -->|Pending| HOLD["Dispatch не выполняется"]
-    GATE -->|APPROVED| WORK
+    GATE -->|APPROVED| START
     HOLD --> GATE
 
+    START --> BATCH["Batch независимых\nread-only calls"]
+    BATCH --> WORK["luna-worker\nбез external review"]
     WORK --> RESULT["ofk.worker-result.v2\nactual changed files"]
-    WORK --> INVENTORY["Baseline + NUL inventory"]
     RESULT --> CHECK["Объявленные checks\nfocused validation"]
-    INVENTORY --> CHECK
-    CHECK --> EMIT["validate_worker_result.py\ncanonical --emit"]
-    EMIT -->|Failure| DEBUG["Systematic debugging\none hypothesis, retry delta"]
+    CHECK --> FINISH["flow_stage finish\ndiff + inventory + validation"]
+    FINISH -->|Failure| DEBUG["Systematic debugging\none hypothesis, retry delta"]
     DEBUG --> WORK
-    EMIT -->|Pass| INTEGRATE["Integration и browser check\nесли применимо"]
+    FINISH -->|Pass| INTEGRATE["Integration и browser check\nесли применимо"]
 
     INTEGRATE --> ROUTE{"Review route"}
     ROUTE -->|fast| DONE["Готово"]
@@ -96,9 +99,9 @@ flowchart TD
     classDef worker fill:#e4f1e8,stroke:#39734a,color:#16202a;
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
-    class PLAN,TASK,RESULT,INVENTORY,EMIT artifact;
+    class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
     class PM,SOL,PAIRED,GROUP review;
     class STOP stop;
 ```
@@ -110,20 +113,22 @@ allowlist пакета, checks и необязательным `flow_mode`; бе
 `fast`. Approved-contract копия и ceremony equality не нужны.
 
 ```bash
-python3 -B skills/writing-plans/scripts/render_worker_packet.py \
-  --mode initial --contract .tasks/<slug>/task.json --package-id P1 \
-  --output .tasks/<slug>/worker.P1.md
+python3 -B skills/writing-plans/scripts/flow_stage.py start \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --packet .tasks/<slug>/worker.P1.md \
+  --telemetry .tasks/<slug>/stage.jsonl
 ```
 
 Packet фиксирует identity, owner, scope, contracts, steps, evidence и check IDs.
 Retry передаёт только delta для того же owner и не содержит worker retry count.
 
-Worker возвращает `ofk.worker-result.v2`. `validate_worker_result.py` проверяет
-identity, checks и actual paths, а `--emit` публикует canonical result. False
-`passed`, identity mismatch, path или symlink escape, actual write вне
-allowlist, foreign-change violation и неразрешённая destructive/security/data-
-loss операция являются hard failure. Остальные reviewer/schema проблемы это
-structured warning, `needs_changes` или `incomplete`.
+Worker выполняет объявленные checks, затем `flow_stage.py finish` строит точные
+diff и NUL inventory и проверяет `ofk.worker-result.v2`. False `passed`,
+identity mismatch, path или symlink escape, actual write вне allowlist, foreign-
+change violation и неразрешённая destructive/security/data-loss операция
+являются hard failure. Остальные reviewer/schema проблемы это structured
+warning, `needs_changes` или `incomplete`.
 
 ### Ownership И Failure State
 
@@ -143,6 +148,38 @@ Passing check или изменение fingerprint, hypothesis, package или 
 Каждый acceptance criterion связан с declared check ID или deterministic
 location в plan, canonical result, diff или review packet. Для этого не создаётся
 новая schema или отдельный evidence artifact.
+
+## Stage Context И Batching Tool Calls
+
+Canonical `flow_stage.py start` проверяет один task/package, возвращает один
+JSON context bundle с cwd, repository root, branch, HEAD, status, task, package
+и полным worker prompt, снимает package baseline, рендерит packet и добавляет
+локальную JSONL telemetry для именованного логического этапа. Он переиспользует
+`task_contract.py` и `render_worker_packet.py`, но не выводит semantic ownership
+и не выполняет произвольные команды.
+
+После одного stage-start bundle объединяются только оставшиеся известные
+независимые read-only tool calls. Stage-covered факты не перечитываются, пока
+conflict, write или resume не сделают их устаревшими. Зависимые calls, writes и checks остаются
+последовательными. `finish` последовательно вызывает существующие
+`no_git_diff.py` и `validate_worker_result.py` и возвращает один JSON result
+bundle с точным diff, NUL inventory, canonical result и путями telemetry.
+
+```bash
+python3 -B skills/writing-plans/scripts/flow_stage.py start \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --packet .tasks/<slug>/worker.P1.md \
+  --telemetry .tasks/<slug>/stage.jsonl
+
+python3 -B skills/writing-plans/scripts/flow_stage.py finish \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --diff .tasks/<slug>/current.diff \
+  --actual-files0 .tasks/<slug>/actual-files0 \
+  --result result.json --telemetry .tasks/<slug>/stage.jsonl \
+  --emit .tasks/<slug>/accepted.json
+```
 
 ## Inventory И Handoff
 
@@ -193,8 +230,17 @@ files описывают host integration, поэтому доступность
 проверяет или адаптирует сам host. Bundled deterministic checks не подтверждают
 real Pi invocation или browser scenario, если они не запускались отдельно.
 
+## Provenance Проверки
+
+Каждый check фиксирует точную command, task/revision/package identity, exit
+status и deterministic evidence location. После каждого in-scope write
+затронутые checks запускаются заново; прежний pass считается stale. Stable role
+policy, tools, schemas и output contracts идут перед dynamic task, diff и
+evidence для cache-prefix hygiene. Dispatch привязан к одной явной строке:
+`Approval: APPROVED` или `Approval: OWNER_OVERRIDE`.
+
 ## Явно исключено
 
 В kit не добавляются leases, host-wide locks, deployment recovery,
-transactional deployment, reconciliation infrastructure, installer и
-двусторонняя синхронизация host.
+transactional deployment, reconciliation infrastructure и двусторонняя
+передача состояния host.

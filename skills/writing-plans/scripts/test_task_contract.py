@@ -57,7 +57,7 @@ class TaskContractTests(unittest.TestCase):
             "objective": f"Implement {package_id}",
             "scope": {
                 "write_allowlist": [f"skills/{package_id}.py", "README.md"],
-                "read_context": [".tasks/plan.md", "/Users/kacep/.codex/AGENTS.md"],
+                "read_context": [".tasks/plan.md", ".codex/AGENTS.md"],
                 "non_scope": ["Dependencies"],
             },
             "contracts": ["Preserve declared behavior"],

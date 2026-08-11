@@ -27,6 +27,11 @@ sends one package rather than the full plan. On a same-owner retry, consume only
 the rendered retry delta; keep the initial package and contracts authoritative,
 without silently replacing or resending them.
 
+After one stage-start context bundle, batch remaining known-independent
+read-only tool calls. Keep dependent calls, writes, and checks sequential.
+Do not reread stage-covered repository or task facts unless they conflict,
+become stale after a write, or execution resumes.
+
 ## Boundaries and safety
 Preserve foreign changes and existing contracts. Do not widen scope, change
 infrastructure, add dependencies, or modify unrelated files; do not hide or

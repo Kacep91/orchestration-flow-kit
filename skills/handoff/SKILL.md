@@ -43,7 +43,8 @@ python3 skills/handoff/scripts/update_review_packet.py \
 ```
 
 Packet topology, fenced diffs, unchanged sections, and atomic replacement are
-preserved. `.tasks` lifecycle files stay outside the review target unless the
+preserved. The updater rejects a diff whose parsed paths disagree with the
+canonical actual inventory. `.tasks` lifecycle files stay outside the review target unless the
 task explicitly includes them.
 
 Do not add deployment, installer, recovery, lease, host-lock, or bidirectional

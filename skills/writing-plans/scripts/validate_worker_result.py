@@ -364,7 +364,9 @@ def _normalize_result(
     else:
         if not failed_ids:
             raise ResultError("failed result requires a fail or not_run check")
-        failure = _normalize_failure(result["failure"], checks_by_id, expected_ids) if "failure" in result else None
+        if "failure" not in result:
+            raise ResultError("failed result requires structured failure details")
+        failure = _normalize_failure(result["failure"], checks_by_id, expected_ids)
 
     normalized: dict[str, Any] = {
         "schema": "ofk.worker-result.v2",

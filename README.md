@@ -9,24 +9,38 @@
 </div>
 
 This repository describes a portable worker, validation, handoff, and review
-flow. It is not an installer, hosted service, or deployment runtime.
+flow. It is not a hosted service or deployment runtime.
 
-The tracked `.pi/` overlay uses native Pi roles and saved chains. Shared Python
-tools and schemas remain canonical under `skills/` and are not duplicated in
-the overlay.
+## Config Topology
+
+| Layer | Tracked source | Runtime behavior |
+| --- | --- | --- |
+| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Merge into the host's `CODEX_HOME`; these files do not auto-load from the project. |
+| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | A trusted Pi project loads these files locally. |
+| Shared | `skills/` | Canonical scripts, schemas, validators, and portable skill guidance used by both integrations. |
+
+The tracked configs contain model routing and flow policy only. Pi keeps thin
+native skill guidance under `.pi/skills/`, but shared scripts, schemas, and
+validators are not duplicated. Authentication, provider credentials, MCP
+endpoints, plugin state, sessions, memories, absolute host paths, and private
+host skills remain host-owned. See
+[Codex integration](.codex/README.md) and [Pi integration](.pi/README.md).
 
 ## Flow
 
 1. Write a concise human plan and derive one `.tasks/<slug>/task.json`.
 2. Choose `flow_mode`: `fast` by default, `guarded` for approval plus one
    advisory Sol review, or `strict` only when explicitly requested.
-3. Render one worker package directly from that task JSON.
-4. Capture a baseline, run the worker and declared checks, then validate the
-   `ofk.worker-result.v2` result with canonical `--emit`.
-5. Let the actual NUL-delimited inventory override an allowed claimed-file
+3. Run one `flow_stage.py start` command to validate the task/package, capture
+   context and baseline, render the worker packet, and emit one JSON bundle.
+4. After that bundle, batch remaining known-independent read-only tool calls.
+   Keep dependent calls, writes, and checks sequential.
+5. Run the worker and declared checks, then run `flow_stage.py finish` to build
+   the exact diff and inventory and validate the `ofk.worker-result.v2` result.
+6. Let the actual NUL-delimited inventory override an allowed claimed-file
    mismatch with a warning. Actual writes outside the allowlist are a hard
    failure.
-6. For guarded or strict flow, build one structured reviewer packet and run
+7. For guarded or strict flow, build one structured reviewer packet and run
    the group gate. Results are `accepted`, `needs_changes`, or `incomplete`.
 
 ```mermaid
@@ -50,22 +64,22 @@ flowchart TD
     PREVERDICT -->|PASS| TASK
 
     TASK --> MODE{"flow_mode"}
-    MODE -->|fast| DISPATCH["Dispatch luna-worker"]
+    MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
     MODE -->|guarded| APPROVAL["Approval gate"]
     MODE -->|strict| APPROVAL
     APPROVAL -->|Pending| WAIT["Wait for explicit approval"]
-    APPROVAL -->|APPROVED| DISPATCH
+    APPROVAL -->|APPROVED| START
     WAIT --> APPROVAL
 
+    START --> BATCH["Batch independent\nread-only calls"]
+    BATCH --> DISPATCH["Dispatch luna-worker"]
     DISPATCH --> WORKER["Bounded package\nallowlist only"]
     WORKER --> RESULT["worker result\nofk.worker-result.v2"]
-    WORKER --> INVENTORY["Actual inventory\nNUL-delimited files"]
     RESULT --> CHECKS["Declared checks"]
-    INVENTORY --> CHECKS
-    CHECKS --> VALIDATE["Canonical result validation\n--emit"]
-    VALIDATE -->|Fail| DEBUG["One hypothesis\nsame-owner retry delta"]
+    CHECKS --> FINISH["flow_stage finish\ndiff + inventory + validation"]
+    FINISH -->|Fail| DEBUG["One hypothesis\nsame-owner retry delta"]
     DEBUG --> WORKER
-    VALIDATE -->|Pass| INTEGRATE["Integration"]
+    FINISH -->|Pass| INTEGRATE["Integration"]
 
     INTEGRATE --> REVIEW{"Review by flow mode"}
     REVIEW -->|fast: none| DONE["Done"]
@@ -87,9 +101,9 @@ flowchart TD
     classDef worker fill:#e4f1e8,stroke:#39734a,color:#16202a;
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
-    class PLAN,TASK,RESULT,INVENTORY,VALIDATE artifact;
+    class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
     class PREMORTEM,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```
@@ -101,6 +115,11 @@ pass.
 
 ## Operational Guarantees
 
+- One stage-start bundle returns the deterministic task, package, baseline, and
+  packet context together with cwd, repository root, branch, HEAD, and status.
+  Treat those facts as authoritative until a write, conflict, or resume makes
+  them stale. Batch only the remaining known-independent read-only calls;
+  dependent calls, writes, and checks stay sequential.
 - One exact source is read directly. Broader repository search and evidence
   collection use the standard Luna `explorer`; every nontrivial repo-dependent
   task gets a prepass by default. Sol autonomously splits independent questions
@@ -127,16 +146,30 @@ pass.
 - Strict external lanes use one preflight-selected pinned route, without model
   probes or mid-flight provider switching. Missing evidence is `incomplete`.
 
+## Verification Discipline
+
+Each check records the exact command, task/revision/package identity, exit
+status, and evidence location. After an in-scope write, rerun affected checks;
+an earlier pass is not reusable evidence. Keep stable policy, tools, schemas,
+and output contracts before dynamic task, diff, and evidence content for
+cache-prefix hygiene. Bind dispatch to one line, `Approval: APPROVED` or
+`Approval: OWNER_OVERRIDE`.
+
 ## Commands
 
 ```bash
-python3 -B skills/writing-plans/scripts/render_worker_packet.py \
-  --mode initial --contract .tasks/<slug>/task.json --package-id P1 \
-  --output .tasks/<slug>/worker.P1.md
+python3 -B skills/writing-plans/scripts/flow_stage.py start \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --packet .tasks/<slug>/worker.P1.md \
+  --telemetry .tasks/<slug>/stage.jsonl
 
-python3 -B skills/writing-plans/scripts/validate_worker_result.py \
-  --contract .tasks/<slug>/task.json --result result.json --package-id P1 \
-  --actual-changed-files0 .tasks/<slug>/actual-files0 \
+python3 -B skills/writing-plans/scripts/flow_stage.py finish \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --diff .tasks/<slug>/current.diff \
+  --actual-files0 .tasks/<slug>/actual-files0 \
+  --result result.json --telemetry .tasks/<slug>/stage.jsonl \
   --emit .tasks/<slug>/accepted.json
 
 python3 skills/handoff/scripts/update_review_packet.py \
@@ -145,6 +178,10 @@ python3 skills/handoff/scripts/update_review_packet.py \
   --worker-result .tasks/<slug>/accepted.json \
   --diff .tasks/<slug>/current.diff
 ```
+
+`render_worker_packet.py`, `no_git_diff.py`, and `validate_worker_result.py`
+remain canonical lower-level primitives used by the stage facade; normal flow
+does not invoke them separately.
 
 `skills/handoff/scripts/no_git_diff.py` captures the baseline and emits the
 exact diff plus its canonical changed-file inventory. The Pi runner accepts
@@ -166,8 +203,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -p 'test_*.py
 PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_manifest.py
 ```
 
-The kit deliberately contains no lease service, deployment recovery, installer,
-or bidirectional host synchronization.
+The kit deliberately contains no lease service, deployment recovery, or
+bidirectional host state transfer.
 
 `manifest.json` is the names-only source of truth for the portable role and
 skill inventory. Role files describe host integrations; a host must expose or

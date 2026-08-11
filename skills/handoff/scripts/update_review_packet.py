@@ -251,6 +251,42 @@ def _read_diff_fence(value: Any) -> bytes:
     return fence + b"diff\n" + content + suffix + fence
 
 
+def _normalize_diff_path(value: str) -> str:
+    path = value
+    if path.startswith(("a/", "b/")):
+        path = path[2:]
+    if (
+        not path
+        or path.startswith("/")
+        or "\\" in path
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+    ):
+        raise UpdateError(f"diff contains an invalid path: {value}")
+    return path
+
+
+def _diff_paths(diff_path: Path) -> set[str]:
+    try:
+        content = diff_path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise UpdateError(f"diff file not found: {diff_path}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise UpdateError(f"cannot read diff file: {diff_path}") from exc
+
+    paths: set[str] = set()
+    for line in content.splitlines():
+        if line.startswith(("--- ", "+++ ")):
+            value = line[4:].split("\t", 1)[0]
+            if value != "/dev/null":
+                paths.add(_normalize_diff_path(value))
+        elif line.startswith("diff --git "):
+            fields = line.split(" ")
+            if len(fields) == 4:
+                for value in fields[2:]:
+                    paths.add(_normalize_diff_path(value))
+    return paths
+
+
 def _prepare_replacement(name: str, value: Any, *, initial: bool, existing_body: bytes | None) -> bytes:
     if isinstance(value, str):
         if not value.strip():
@@ -400,6 +436,19 @@ def _structured_updates(
         raise UpdateError(str(exc)) from exc
     if package is None:
         raise UpdateError("worker result package is absent from the task")
+    actual_paths = {str(path) for path in actual_changed_files}
+    diff_paths = _diff_paths(diff_path)
+    if diff_paths != actual_paths:
+        missing = sorted(actual_paths - diff_paths)
+        extra = sorted(diff_paths - actual_paths)
+        details = []
+        if missing:
+            details.append("missing from diff: " + ", ".join(missing))
+        if extra:
+            details.append("not in canonical actual inventory: " + ", ".join(extra))
+        raise UpdateError(
+            "diff paths disagree with canonical actual inventory (" + "; ".join(details) + ")"
+        )
     machine = {
         "Task Contract": json.dumps(contract, ensure_ascii=False, indent=2, sort_keys=True),
         "Completed Packages": json.dumps(

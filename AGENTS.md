@@ -1,5 +1,14 @@
 # Global Guardrails
 
+## Portable Host Integrations
+
+- `.codex/` is the tracked portable source for a host's `CODEX_HOME` config and
+  role files; it is not project-local auto-loading. Keep authentication,
+  private host paths, and host-only state outside the repository.
+- `.pi/` is the trusted project overlay for native Pi roles and chains. The
+  shared `skills/` directory remains canonical; do not copy its scripts or
+  private skill trees into either integration.
+
 - Solve the requested problem with the smallest complete change. Apply KISS,
   DRY, Occam's razor, and YAGNI: reuse repository patterns and native APIs before
   adding local code.
@@ -87,6 +96,16 @@
   bounded mechanical work. Do not delegate recursively.
 - Every worker reads applicable guidance, edits only its allowlist, runs the
   declared checks, inspects its diff, and fixes failures caused by its work.
+- Use `skills/writing-plans/scripts/flow_stage.py start` for one deterministic
+  context bundle before worker work. After that bundle, batch the remaining
+  known-independent read-only tool calls; keep dependent calls, writes, and
+  checks sequential. Do not reread stage-covered repository or task facts
+  unless they conflict, become stale after a write, or execution resumes. The
+  stage facade does not execute arbitrary commands.
+- Complete the lifecycle as `start -> worker -> declared checks -> finish`.
+  Run `skills/writing-plans/scripts/flow_stage.py finish` only after the checks;
+  it builds the exact diff and NUL-delimited actual inventory and validates the
+  worker result before integration or review.
 - Complete the default explorer prepass before worker dispatch. A worker may
   inspect surrounding code needed for its bounded package, but should not repeat
   an already supplied repository-wide search. Atomic and tightly mechanical
@@ -150,3 +169,16 @@ are represented as structured warnings, `needs_changes`, or `incomplete`.
   `python3 -B tests/test_manifest.py`.
 - Keep one compact deterministic end-to-end test for task, packet, result,
   actual inventory, handoff, and the selected review gate.
+
+## Validation Provenance
+
+- Every check records its exact command, task/revision/package identity, exit
+  status, and deterministic evidence location. A check result without that
+  provenance is not a pass.
+- After an in-scope write, rerun every affected declared check; never reuse a
+  stale pass from an earlier revision or worktree state.
+- Keep stable policy, tools, schemas, and output contracts before dynamic task,
+  diff, and evidence content. This is cache-prefix hygiene, not an acceptance
+  guarantee.
+- Bind dispatch to one explicit line, `Approval: APPROVED` or
+  `Approval: OWNER_OVERRIDE`; do not infer approval from stale artifacts.

@@ -43,6 +43,14 @@ playwriter -s <session-id> -e 'state.page = await context.newPage(); await state
 6. Use screenshots only for visual layout/spatial checks; use `snapshot()` for text and controls.
 7. At the end of the task, remove task listeners with `state.page.removeAllListeners()` if listeners were attached.
 
+## Accessibility Smoke
+
+When the changed scope has a UI route, add one bounded smoke pass after the
+functional interaction: verify the document title and main landmark, tab
+through the changed controls, and confirm accessible names, roles, and
+keyboard activation. Record the route, viewport, actions, and result. Mark the
+check `NOT APPLICABLE` for non-UI work; do not add an accessibility dependency.
+
 Rules:
 
 - Never call `browser.close()` or `context.close()`.

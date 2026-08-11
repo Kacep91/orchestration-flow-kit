@@ -13,6 +13,11 @@ collection belong to the orchestrator's `explorer` prepass. Read the applicable
 guidance, call path, surrounding code, and existing test contract without
 repeating supplied packet evidence.
 
+After one stage-start context bundle, batch remaining known-independent
+read-only tool calls. Keep dependent calls, writes, and checks sequential.
+Do not reread stage-covered repository or task facts unless they conflict,
+become stale after a write, or execution resumes.
+
 The rendered worker packet is authoritative for objective, scope, contracts,
 steps, evidence, and validation. Edit only its allowlist and preserve foreign
 changes. Do not widen scope, add dependencies, change infrastructure, hide a

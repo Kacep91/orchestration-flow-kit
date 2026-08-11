@@ -45,6 +45,12 @@ clone удалены.
   coalesced validation/browser/risk evidence;
 - strict preflight один раз фиксирует route и pinned models; отсутствуют probes,
   semantic retries и mid-flight provider switching.
+- validation provenance включает exact command, task/revision/package identity,
+  exit status и evidence location; после каждого in-scope write затронутые
+  checks rerun-ятся, а stale pass не переносится;
+- stable policy, tools, schemas и output contracts идут перед dynamic task, diff
+  и evidence для cache-prefix hygiene; dispatch привязан к одной строке
+  `Approval: APPROVED` или `Approval: OWNER_OVERRIDE`.
 
 ## Soft И Advisory Состояния
 
@@ -64,15 +70,15 @@ clone удалены.
   transactional deployment/recovery и дополнительная reconciliation
   infrastructure;
 - обязательные review artifacts, когда review не запускался;
-- installer и bidirectional host synchronization.
+- bidirectional host state transfer.
 
 ## Host Integration
 
-Repository является canonical one-way source. `/Users/kacep/.codex` получает
-только изменённые canonical flow files с необходимой path adaptation и
-сохранением host-only role TOMLs. Tracked `.pi/` overlay использует native
-`pi-subagents` roles и saved chains; `/Users/kacep/.pi/agent` получает такую же
-одностороннюю адаптацию без отдельного sync framework.
+Repository предоставляет tracked source material. `.codex/` содержит config и
+role files для merge в host `CODEX_HOME`; auth и доступность provider остаются
+за пределами repository. Trusted Pi загружает project `.pi/settings.json`, а
+native `pi-subagents` roles и saved chains находятся в `.pi/`. Root `skills/`
+остаётся canonical и намеренно не копируется: private host skills исключены.
 
 `manifest.json` остаётся names-only inventory. Bundled tests подтверждают
 структуру и deterministic lifecycle, но не заменяют отдельно запущенные browser

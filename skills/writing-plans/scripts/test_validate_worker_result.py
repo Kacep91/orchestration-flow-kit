@@ -228,6 +228,15 @@ class WorkerResultTests(unittest.TestCase):
         with self.assertRaisesRegex(validator.ResultError, "requires a fail"):
             self.validate(failed_without_failed_check)
 
+        failed_without_details = self.result_payload()
+        failed_without_details["status"] = "failed"
+        failed_without_details["checks"] = [
+            {"id": "CHK-ONE", "status": "fail", "evidence": "failed"},
+            {"id": "CHK-TWO", "status": "pass", "evidence": "passed"},
+        ]
+        with self.assertRaisesRegex(validator.ResultError, "structured failure details"):
+            self.validate(failed_without_details)
+
         failed_with_wrong_check = self.result_payload()
         failed_with_wrong_check["status"] = "failed"
         failed_with_wrong_check["checks"] = [

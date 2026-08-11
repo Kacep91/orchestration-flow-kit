@@ -13,7 +13,9 @@ NUL-delimited actual inventory with
 Project the task JSON, canonical emitted `ofk.worker-result.v2`, and current
 diff with `skills/handoff/scripts/update_review_packet.py`. Supply relevant
 contracts, browser evidence, and known gaps explicitly. The updater remains the
-only packet writer and preserves topology and unchanged sections.
+only packet writer, verifies that diff paths exactly match the canonical actual
+inventory, and preserves topology and unchanged sections. The canonical actual inventory
+is the only allowed source for changed-file claims.
 
 Do not add installers, sync frameworks, leases, host locks, deployment
 recovery, or bidirectional synchronization to the Pi overlay. Lifecycle files

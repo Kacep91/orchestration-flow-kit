@@ -72,3 +72,12 @@ Identity, scope, security, data-loss, destructive consent, foreign-change, and
 actual allowlist violations remain hard failures. Optional fields, provider
 gaps, and verdict spelling do not weaken those boundaries and are returned as
 warnings.
+
+### Validation Provenance
+
+The validation ledger records the exact command, task/revision/package identity,
+exit status, and evidence location. A changed in-scope revision reruns affected
+checks; stale passes do not carry forward. Stable policy, tools, schemas, and
+output contracts stay before dynamic task, diff, and evidence content for
+cache-prefix hygiene. Dispatch binds to one explicit approval line:
+`Approval: APPROVED` or `Approval: OWNER_OVERRIDE`.

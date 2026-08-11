@@ -70,3 +70,12 @@ nonzero process gate только при явно выбранном strict gati
 Identity, scope, security, data-loss, destructive consent, foreign-change и
 actual allowlist нарушения остаются hard failure. Optional fields, provider
 gaps и spelling verdict не ослабляют эти границы и возвращаются как warnings.
+
+### Validation Provenance
+
+Validation ledger фиксирует точную command, task/revision/package identity, exit
+status и evidence location. После изменения in-scope revision затронутые
+checks запускаются заново; stale pass не переносится. Stable policy, tools,
+schemas и output contracts остаются перед dynamic task, diff и evidence для
+cache-prefix hygiene. Dispatch связывается с одной approval строкой:
+`Approval: APPROVED` или `Approval: OWNER_OVERRIDE`.

@@ -54,7 +54,13 @@ class WorkerPacketTests(unittest.TestCase):
         self.assertIn('"task_id": "single-task"', packet)
         self.assertIn('"actual_changed_files": [', packet)
         self.assertIn("- Flow Mode: fast", packet)
+        self.assertIn("### Acceptance Criteria", packet)
+        self.assertIn("AC-1: Exercise the bounded worker flow", packet)
+        self.assertIn("### Evidence", packet)
         self.assertIn("C1: python3 -B check.py", packet)
+        self.assertIn("batch the remaining known-independent read-only tool calls", packet)
+        self.assertIn("dependent calls, writes, and checks sequential", packet)
+        self.assertIn("do not reread them", packet)
         self.assertNotIn("approved-contract", packet)
 
     def test_flow_mode_is_carried_without_review_ceremony(self) -> None:

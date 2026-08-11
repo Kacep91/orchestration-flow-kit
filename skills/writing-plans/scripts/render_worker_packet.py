@@ -196,12 +196,23 @@ def _render_numbered(values: list[str]) -> str:
     return "\n".join(f"{index}. {value}" for index, value in enumerate(values, start=1))
 
 
-def _render_package_body(package: Mapping[str, Any]) -> str:
+def _render_package_body(
+    package: Mapping[str, Any], acceptance_criteria: list[Mapping[str, str]] | None = None
+) -> str:
     scope = package["scope"]
+    criteria = acceptance_criteria or []
+    criteria_section = ""
+    if criteria:
+        criteria_section = (
+            "### Acceptance Criteria\n\n"
+            + _render_bullets([f"{item['id']}: {item['text']}" for item in criteria])
+            + "\n\n"
+        )
     return (
         f"- Owner: {package['owner']}\n"
         + f"- Package: {package['id']}\n\n"
         + f"- Flow Mode: {package.get('_flow_mode', 'fast')}\n\n"
+        + criteria_section
         + "### Objective\n\n"
         + f"{package['objective']}\n\n"
         + "### Scope\n\n"
@@ -217,7 +228,13 @@ def _render_package_body(package: Mapping[str, Any]) -> str:
         + _render_numbered(package["steps"])
         + "\n\n### Evidence\n\n"
         + _render_bullets(package["evidence"])
-        + "\n"
+        + "\n\n### Tool Flow\n\n"
+        + "After one stage-start bundle, batch the remaining known-independent "
+        + "read-only tool calls. Keep dependent calls, writes, and checks "
+        + "sequential. The stage CLI prepares deterministic context only; it "
+        + "does not execute arbitrary commands. Treat stage-covered repository "
+        + "and task facts as authoritative and do not reread them unless they "
+        + "conflict, become stale after a write, or execution resumes.\n"
     )
 
 
@@ -337,7 +354,7 @@ def render_contract_initial(contract_path: Path, package_id: str) -> str:
     return (
         _render_contract_header(contract, package, retry=False)
         + "## Worker Package\n\n"
-        + _render_package_body(package)
+        + _render_package_body(package, contract["acceptance_criteria"])
     )
 
 
@@ -395,7 +412,7 @@ def render_retry(
     canonical = (
         _render_contract_header(contract, package, retry=False)
         + "## Worker Package\n\n"
-        + _render_package_body(package)
+        + _render_package_body(package, contract["acceptance_criteria"])
     )
     if _read_initial_package(initial_package_path) != canonical:
         raise PacketError("initial package does not exactly match the canonical package")

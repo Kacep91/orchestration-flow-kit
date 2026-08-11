@@ -16,7 +16,11 @@ assigned workflow or changed surface.
 Read `skills/playwriter/SKILL.md` before using browser
 tools. Inspect only the supplied scope, use headless checks by default, and
 capture concrete evidence for the parent. Check loading, interaction, console
-or network failures, and relevant responsive states when requested.
+or network failures, and relevant responsive states when requested. For a UI
+route, add one bounded accessibility smoke: verify the document title and main
+landmark, tab through changed controls, and check accessible names, roles, and
+keyboard activation. Record route, viewport, actions, and result. Mark
+non-UI work `NOT APPLICABLE`; do not add an accessibility dependency.
 
 ## Boundaries and safety
 Do not edit target files, persist application data, submit durable mutations,

@@ -33,9 +33,12 @@ it rereads only decision-critical, conflicting, uncertain, security-sensitive
 evidence and the final integrated diff. Do not automatically substitute
 `deepseek-explorer`; it is explicit opt-in only.
 
-The tracked `.pi/` overlay provides native roles and saved chains. Shared Python
-tools and schemas stay canonical under `skills/`; the overlay adds no installer,
-sync, or duplicate script tree.
+The tracked `.codex/` directory is source material to merge into a host's
+`CODEX_HOME`; it does not auto-load from the project. Pi loads trusted project
+`.pi/settings.json` for its package and flow role overrides. Host authentication
+and provider availability remain external. Shared Python tools and schemas stay
+canonical under `skills/`, intentionally not copied because private host skills
+are excluded.
 
 ## Detailed Flow
 
@@ -60,21 +63,21 @@ flowchart TD
     PMV -->|PASS| TASK
 
     TASK --> MODE{"flow_mode"}
-    MODE -->|fast| WORK["luna-worker\nno external review"]
+    MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
     MODE -->|guarded| GATE["Approval required"]
     MODE -->|strict| GATE
     GATE -->|Pending| HOLD["No dispatch"]
-    GATE -->|APPROVED| WORK
+    GATE -->|APPROVED| START
     HOLD --> GATE
 
+    START --> BATCH["Batch independent\nread-only calls"]
+    BATCH --> WORK["luna-worker\nno external review"]
     WORK --> RESULT["ofk.worker-result.v2\nactual changed files"]
-    WORK --> INVENTORY["Baseline + NUL inventory"]
     RESULT --> CHECK["Declared checks\nfocused validation"]
-    INVENTORY --> CHECK
-    CHECK --> EMIT["validate_worker_result.py\ncanonical --emit"]
-    EMIT -->|Failure| DEBUG["Systematic debugging\none hypothesis, retry delta"]
+    CHECK --> FINISH["flow_stage finish\ndiff + inventory + validation"]
+    FINISH -->|Failure| DEBUG["Systematic debugging\none hypothesis, retry delta"]
     DEBUG --> WORK
-    EMIT -->|Pass| INTEGRATE["Integration and browser check\nwhen applicable"]
+    FINISH -->|Pass| INTEGRATE["Integration and browser check\nwhen applicable"]
 
     INTEGRATE --> ROUTE{"Review route"}
     ROUTE -->|fast| DONE["Complete"]
@@ -96,9 +99,9 @@ flowchart TD
     classDef worker fill:#e4f1e8,stroke:#39734a,color:#16202a;
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
-    class PLAN,TASK,RESULT,INVENTORY,EMIT artifact;
+    class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,RISK,PMV,MODE,GATE,ROUTE,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,WORK,CHECK,DEBUG,INTEGRATE,FIX worker;
     class PM,SOL,PAIRED,GROUP review;
     class STOP stop;
 ```
@@ -109,25 +112,26 @@ The human plan produces one `.tasks/<slug>/task.json`. It carries task ID,
 revision, goal, package allowlist, checks, and optional `flow_mode`; absent mode
 means `fast`. There is no approved-contract copy and no equality ceremony.
 
-Render directly from that JSON:
+Start the canonical stage facade from that JSON:
 
 ```bash
-python3 -B skills/writing-plans/scripts/render_worker_packet.py \
-  --mode initial --contract .tasks/<slug>/task.json --package-id P1 \
-  --output .tasks/<slug>/worker.P1.md
+python3 -B skills/writing-plans/scripts/flow_stage.py start \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --packet .tasks/<slug>/worker.P1.md \
+  --telemetry .tasks/<slug>/stage.jsonl
 ```
 
 The packet fixes identity, owner, scope, contracts, steps, evidence, and check
 IDs. A retry uses only a same-owner failure delta and never carries a worker
 retry count or replaces task scope.
 
-The worker returns `ofk.worker-result.v2`. `validate_worker_result.py` checks
-identity, declared checks, and actual paths, then `--emit` publishes the
-canonical result. A false `passed` result, an identity mismatch, path or
-symlink escape, an actual write outside the allowlist, a foreign-change
-violation, or an unconsented destructive/security/data-loss operation is hard.
-Other reviewer or schema problems are structured warnings, `needs_changes`, or
-`incomplete`.
+The worker runs the declared checks, then `flow_stage.py finish` builds the exact
+diff and NUL inventory and validates the `ofk.worker-result.v2` result. A false
+`passed` result, an identity mismatch, path or symlink escape, an actual write
+outside the allowlist, a foreign-change violation, or an unconsented
+destructive/security/data-loss operation is hard. Other reviewer or schema
+problems are structured warnings, `needs_changes`, or `incomplete`.
 
 ### Ownership And Failure State
 
@@ -147,6 +151,38 @@ limit. The worker never supplies the authoritative count.
 Every acceptance criterion maps to a declared check ID or a deterministic
 location in the plan, canonical result, diff, or review packet. This mapping does
 not require another schema or evidence artifact.
+
+## Stage Context And Tool Batching
+
+The canonical `flow_stage.py start` facade validates one task/package, returns
+one JSON context bundle with cwd, repository root, branch, HEAD, status, task,
+package, and the complete worker prompt, captures the package baseline, renders
+the packet, and appends local JSONL telemetry for the named logical stage. It
+reuses `task_contract.py` and `render_worker_packet.py`; it does not infer
+semantic ownership or execute arbitrary commands.
+
+After one stage-start bundle, batch the remaining known-independent read-only
+tool calls. Do not reread stage-covered facts unless they conflict, become stale
+after a write, or execution resumes. Keep dependent calls, writes, and checks sequential. Finish calls
+the existing `no_git_diff.py` and `validate_worker_result.py` modules in that
+order and returns one JSON result bundle with the exact diff, NUL inventory,
+canonical result, and telemetry paths.
+
+```bash
+python3 -B skills/writing-plans/scripts/flow_stage.py start \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --packet .tasks/<slug>/worker.P1.md \
+  --telemetry .tasks/<slug>/stage.jsonl
+
+python3 -B skills/writing-plans/scripts/flow_stage.py finish \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --diff .tasks/<slug>/current.diff \
+  --actual-files0 .tasks/<slug>/actual-files0 \
+  --result result.json --telemetry .tasks/<slug>/stage.jsonl \
+  --emit .tasks/<slug>/accepted.json
+```
 
 ## Inventory And Handoff
 
@@ -199,8 +235,17 @@ files describe a host integration, so model and capability availability must be
 verified or adapted by that host. Bundled deterministic checks do not claim a
 real Pi invocation or browser scenario unless those checks were run separately.
 
+## Verification Provenance
+
+Every check records its exact command, task/revision/package identity, exit
+status, and deterministic evidence location. Rerun affected checks after each
+in-scope write; a prior pass is stale. Stable role policy, tools, schemas, and
+output contracts precede dynamic task, diff, and evidence content for
+cache-prefix hygiene. Dispatch is bound to one explicit line:
+`Approval: APPROVED` or `Approval: OWNER_OVERRIDE`.
+
 ## Explicit Non-Scope
 
 This reference kit does not add leases, host-wide locks, deployment recovery,
-transactional deployment, reconciliation infrastructure, an installer, or
-bidirectional host synchronization.
+transactional deployment, reconciliation infrastructure, or bidirectional host
+state transfer.

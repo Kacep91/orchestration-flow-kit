@@ -8,23 +8,38 @@
 
 </div>
 
-Репозиторий описывает поток worker, проверок, handoff и review. Это не installer,
-сервис и не runtime для deployment.
+Репозиторий описывает поток worker, проверок, handoff и review. Это не hosted
+service и не runtime для deployment.
 
-Tracked overlay `.pi/` использует native Pi roles и saved chains. Общие Python
-tools и schemas остаются canonical в `skills/` и не дублируются в overlay.
+## Топология конфигурации
+
+| Слой | Tracked source | Runtime behavior |
+| --- | --- | --- |
+| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Файлы объединяются с host `CODEX_HOME`; из project они автоматически не загружаются. |
+| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | Trusted Pi project загружает эти локальные файлы. |
+| Общий | `skills/` | Canonical scripts, schemas, validators и portable skill guidance для обеих integrations. |
+
+Tracked configs содержат только model routing и flow policy. В `.pi/skills/`
+лежат тонкие native guidance overlays, но общие scripts, schemas и validators
+не дублируются. Authentication, provider credentials, MCP endpoints, plugin
+state, sessions, memories, абсолютные host paths и private host skills остаются
+на host. Подробнее:
+[Codex integration](.codex/README.md) и [Pi integration](.pi/README.md).
 
 ## Поток
 
 1. Написать краткий human plan и вывести из него один `.tasks/<slug>/task.json`.
 2. Выбрать `flow_mode`: по умолчанию `fast`, `guarded` для approval и одного
    advisory review Sol, либо `strict` только по явному запросу.
-3. Отрендерить один worker package непосредственно из task JSON.
-4. Снять baseline, выполнить worker и объявленные checks, затем проверить
-   `ofk.worker-result.v2` с canonical `--emit`.
-5. NUL-delimited actual inventory имеет приоритет над допустимым расхождением
+3. Выполнить одну команду `flow_stage.py start`: проверить task/package, снять
+   context и baseline, отрендерить worker packet и вернуть один JSON bundle.
+4. После этого bundle объединить оставшиеся известные независимые read-only
+   tool calls. Зависимые calls, writes и checks выполнять последовательно.
+5. Выполнить worker и объявленные checks, затем запустить `flow_stage.py finish`:
+   он строит точные diff и inventory и проверяет `ofk.worker-result.v2`.
+6. NUL-delimited actual inventory имеет приоритет над допустимым расхождением
    claimed files и добавляет warning. Actual write вне allowlist это hard failure.
-6. Для guarded или strict собрать один structured reviewer packet и выполнить
+7. Для guarded или strict собрать один structured reviewer packet и выполнить
    group gate. Результат: `accepted`, `needs_changes` или `incomplete`.
 
 ```mermaid
@@ -48,22 +63,22 @@ flowchart TD
     PREVERDICT -->|PASS| TASK
 
     TASK --> MODE{"flow_mode"}
-    MODE -->|fast| DISPATCH["Dispatch luna-worker"]
+    MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
     MODE -->|guarded| APPROVAL["Approval gate"]
     MODE -->|strict| APPROVAL
     APPROVAL -->|Pending| WAIT["Ждать явного approval"]
-    APPROVAL -->|APPROVED| DISPATCH
+    APPROVAL -->|APPROVED| START
     WAIT --> APPROVAL
 
+    START --> BATCH["Batch независимых\nread-only calls"]
+    BATCH --> DISPATCH["Dispatch luna-worker"]
     DISPATCH --> WORKER["Bounded package\nтолько allowlist"]
     WORKER --> RESULT["worker result\nofk.worker-result.v2"]
-    WORKER --> INVENTORY["Actual inventory\nNUL-delimited files"]
     RESULT --> CHECKS["Объявленные checks"]
-    INVENTORY --> CHECKS
-    CHECKS --> VALIDATE["Canonical result validation\n--emit"]
-    VALIDATE -->|Fail| DEBUG["Одна hypothesis\nsame-owner retry delta"]
+    CHECKS --> FINISH["flow_stage finish\ndiff + inventory + validation"]
+    FINISH -->|Fail| DEBUG["Одна hypothesis\nsame-owner retry delta"]
     DEBUG --> WORKER
-    VALIDATE -->|Pass| INTEGRATE["Integration"]
+    FINISH -->|Pass| INTEGRATE["Integration"]
 
     INTEGRATE --> REVIEW{"Review по flow mode"}
     REVIEW -->|fast: none| DONE["Готово"]
@@ -85,9 +100,9 @@ flowchart TD
     classDef worker fill:#e4f1e8,stroke:#39734a,color:#16202a;
     classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
-    class PLAN,TASK,RESULT,INVENTORY,VALIDATE artifact;
+    class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
     class PREMORTEM,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```
@@ -98,6 +113,11 @@ warning или incomplete evidence и не превращаются в подд�
 
 ## Операционные гарантии
 
+- Один stage-start bundle возвращает детерминированные task, package, baseline,
+  packet context, cwd, repository root, branch, HEAD и status. Эти факты не
+  перечитываются, пока write, conflict или resume не сделают их устаревшими.
+  Batch разрешён только для оставшихся известных независимых read-only calls;
+  зависимые calls, writes и checks остаются последовательными.
 - Один exact source читается напрямую. Более широкий repository search и сбор
   evidence выполняет стандартный Luna `explorer`; каждая нетривиальная
   repo-dependent задача по умолчанию получает prepass. Sol без нового approval
@@ -125,18 +145,36 @@ warning или incomplete evidence и не превращаются в подд�
   model probes и переключения provider в процессе. Недостающая evidence даёт
   `incomplete`.
 
+## Дисциплина Проверки
+
+Каждый check фиксирует точную command, task/revision/package identity, exit
+status и evidence location. После in-scope write затронутые checks запускаются
+заново: старый pass нельзя использовать как доказательство. Stable policy,
+tools, schemas и output contracts идут перед dynamic task, diff и evidence для
+cache-prefix hygiene. Dispatch привязан к одной строке: `Approval: APPROVED` или
+`Approval: OWNER_OVERRIDE`.
+
 ## Команды
 
 ```bash
-python3 -B skills/writing-plans/scripts/render_worker_packet.py \
-  --mode initial --contract .tasks/<slug>/task.json --package-id P1 \
-  --output .tasks/<slug>/worker.P1.md
+python3 -B skills/writing-plans/scripts/flow_stage.py start \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --packet .tasks/<slug>/worker.P1.md \
+  --telemetry .tasks/<slug>/stage.jsonl
 
-python3 -B skills/writing-plans/scripts/validate_worker_result.py \
-  --contract .tasks/<slug>/task.json --result result.json --package-id P1 \
-  --actual-changed-files0 .tasks/<slug>/actual-files0 \
+python3 -B skills/writing-plans/scripts/flow_stage.py finish \
+  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
+  --baseline .tasks/<slug>/baseline.json \
+  --diff .tasks/<slug>/current.diff \
+  --actual-files0 .tasks/<slug>/actual-files0 \
+  --result result.json --telemetry .tasks/<slug>/stage.jsonl \
   --emit .tasks/<slug>/accepted.json
 ```
+
+`render_worker_packet.py`, `no_git_diff.py` и `validate_worker_result.py`
+остаются canonical lower-level primitives внутри stage facade; normal flow не
+вызывает их отдельно.
 
 `skills/handoff/scripts/no_git_diff.py` снимает baseline и публикует точный diff
 вместе с canonical changed-file inventory. Pi runner принимает raw JSON или
@@ -150,8 +188,8 @@ validator принимает результат quota через `--preflight`.
 `task.json`. Полный набор включает unittest discovery для writing-plans,
 handoff, code-reviewer, pi-worker, `tests/` и `tests/test_manifest.py`.
 
-В kit намеренно нет lease service, deployment recovery, installer и двусторонней
-синхронизации host.
+В kit намеренно нет lease service, deployment recovery и двусторонней передачи
+состояния host.
 
 `manifest.json` является единственным names-only inventory portable roles и
 skills. Role files описывают host integration; host должен предоставлять или

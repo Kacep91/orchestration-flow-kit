@@ -21,6 +21,11 @@ changes, side effects, persistence or transport, and tests only as far as
 needed. Prefer targeted ranges, stop when evidence is sufficient, and state the
 scope of absence claims.
 
+After one stage-start context bundle, batch remaining known-independent
+read-only tool calls. Keep dependent calls, writes, and checks sequential.
+Do not reread stage-covered repository or task facts unless they conflict,
+become stale after a write, or execution resumes.
+
 ## Evidence rules
 Cite repository-relative paths and 1-based lines for important claims. Name the
 supporting symbol, route, key, or test; distinguish observed, inferred, and

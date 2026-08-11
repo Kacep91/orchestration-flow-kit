@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Focused tests for the deterministic stage facade."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "skills" / "handoff" / "scripts"))
+sys.path.insert(0, str(ROOT / "skills" / "writing-plans" / "scripts"))
+
+import flow_stage  # noqa: E402
+
+
+class FlowStageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory(prefix="flow-stage-test-")
+        self.root = Path(self.temp_dir.name)
+        self.previous_cwd = Path.cwd()
+        os.chdir(self.root)
+        self.contract = self.root / "task.json"
+        self.baseline = self.root / "stage" / "baseline.json"
+        self.packet = self.root / "stage" / "worker.md"
+        self.diff = self.root / "stage" / "current.diff"
+        self.actual = self.root / "stage" / "actual-files0"
+        self.result = self.root / "result.json"
+        self.accepted = self.root / "stage" / "accepted.json"
+        self.telemetry = self.root / "stage" / "telemetry.jsonl"
+        (self.root / "README.md").write_text("before\n", encoding="utf-8")
+        self.contract.write_text(
+            json.dumps(
+                {
+                    "schema": "ofk.task.v2",
+                    "task_id": "stage-test",
+                    "revision": 1,
+                    "goal": "exercise the stage facade",
+                    "package": {
+                        "id": "P1",
+                        "owner": "luna-worker",
+                        "write_allowlist": ["README.md"],
+                        "objective": "exercise the stage facade",
+                        "scope": {
+                            "write_allowlist": ["README.md"],
+                            "read_context": ["task.json"],
+                            "non_scope": ["services"],
+                        },
+                        "contracts": ["one deterministic bundle"],
+                        "steps": ["start", "finish"],
+                        "evidence": ["focused test"],
+                    },
+                    "checks": [{"id": "C1", "command": "touch SHOULD_NOT_EXIST"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        os.chdir(self.previous_cwd)
+        self.temp_dir.cleanup()
+
+    def test_start_returns_context_packet_baseline_and_one_telemetry_event(self) -> None:
+        bundle = flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+
+        self.assertEqual(bundle["schema"], flow_stage.SCHEMA)
+        self.assertEqual(bundle["command"], "start")
+        self.assertEqual(bundle["stage"], "implement")
+        self.assertFalse((self.root / "SHOULD_NOT_EXIST").exists())
+        self.assertEqual(bundle["context"]["task"]["task_id"], "stage-test")
+        self.assertFalse(bundle["context"]["repository"]["available"])
+        self.assertEqual(bundle["baseline"]["targets"], ["README.md"])
+        self.assertTrue(self.baseline.is_file())
+        packet = self.packet.read_text(encoding="utf-8")
+        self.assertIn("known-independent read-only", packet)
+        self.assertEqual(bundle["packet"]["worker_prompt"], packet)
+        events = [json.loads(line) for line in self.telemetry.read_text().splitlines()]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event"], "start")
+        self.assertEqual(events[0]["stage"], "implement")
+        self.assertIn("recorded_at", events[0])
+
+    def test_finish_builds_diff_inventory_and_canonical_result(self) -> None:
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        (self.root / "README.md").write_text("after\n", encoding="utf-8")
+        self.result.write_text(
+            json.dumps(
+                {
+                    "schema": "ofk.worker-result.v2",
+                    "task_id": "stage-test",
+                    "revision": 1,
+                    "package_id": "P1",
+                    "status": "passed",
+                    "actual_changed_files": ["README.md"],
+                    "delivered_behavior": "stage artifacts are validated",
+                    "checks": [{"id": "C1", "status": "pass", "evidence": "passed"}],
+                    "assumptions": [],
+                    "residual_risks": [],
+                    "unrelated_failures": [],
+                    "warnings": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        bundle = flow_stage.finish_stage(
+            self.contract,
+            "P1",
+            self.baseline,
+            self.diff,
+            self.actual,
+            self.result,
+            self.telemetry,
+            self.accepted,
+        )
+
+        self.assertEqual(bundle["command"], "finish")
+        self.assertEqual(bundle["stage"], "implement")
+        self.assertEqual(bundle["result_status"], "passed")
+        self.assertEqual(bundle["inventory"]["actual_changed_files"], ["README.md"])
+        self.assertIn("+after", self.diff.read_text(encoding="utf-8"))
+        self.assertEqual(self.actual.read_bytes(), b"README.md\0")
+        self.assertEqual(json.loads(self.accepted.read_text())["schema"], "ofk.worker-result.v2")
+        events = [json.loads(line) for line in self.telemetry.read_text().splitlines()]
+        self.assertEqual([event["event"] for event in events], ["start", "finish"])
+        self.assertEqual([event["stage"] for event in events], ["implement", "implement"])
+
+    def test_cli_emits_one_json_bundle_without_command_execution(self) -> None:
+        output = StringIO()
+        with redirect_stdout(output):
+            status = flow_stage.main(
+                [
+                    "start",
+                    "--contract",
+                    str(self.contract),
+                    "--package-id",
+                    "P1",
+                    "--baseline",
+                    str(self.baseline),
+                    "--packet",
+                    str(self.packet),
+                    "--telemetry",
+                    str(self.telemetry),
+                ]
+            )
+        self.assertEqual(status, 0)
+        bundle = json.loads(output.getvalue())
+        self.assertEqual(bundle["command"], "start")
+        self.assertEqual(bundle["stage"], "implement")
+
+    def test_script_entrypoint_resolves_canonical_handoff_module(self) -> None:
+        process = subprocess.run(
+            [sys.executable, str(Path(flow_stage.__file__)), "--help"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_start_returns_one_git_snapshot_when_available(self) -> None:
+        process = subprocess.run(
+            ["git", "init", "-q"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+        bundle = flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry, "specify"
+        )
+
+        repository = bundle["context"]["repository"]
+        self.assertTrue(repository["available"])
+        self.assertEqual(repository["root"], str(self.root.resolve()))
+        self.assertEqual(repository["cwd"], str(self.root.resolve()))
+        self.assertTrue(repository["dirty"])
+        self.assertIn("README.md", repository["dirty_paths"])
+        self.assertEqual(bundle["stage"], "specify")
+
+    def test_finish_rejects_new_foreign_worktree_paths_but_keeps_baseline_paths(self) -> None:
+        process = subprocess.run(
+            ["git", "init", "-q"],
+            cwd=self.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        (self.root / "preexisting.txt").write_text("foreign\n", encoding="utf-8")
+        flow_stage.start_stage(
+            self.contract, "P1", self.baseline, self.packet, self.telemetry
+        )
+        (self.root / "new-foreign.txt").write_text("unexpected\n", encoding="utf-8")
+        self.result.write_text(
+            json.dumps(
+                {
+                    "schema": "ofk.worker-result.v2",
+                    "task_id": "stage-test",
+                    "revision": 1,
+                    "package_id": "P1",
+                    "status": "passed",
+                    "actual_changed_files": [],
+                    "delivered_behavior": "no package target changed",
+                    "checks": [{"id": "C1", "status": "pass", "evidence": "passed"}],
+                    "assumptions": [],
+                    "residual_risks": [],
+                    "unrelated_failures": [],
+                    "warnings": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(flow_stage.StageError, "new foreign worktree changes"):
+            flow_stage.finish_stage(
+                self.contract,
+                "P1",
+                self.baseline,
+                self.diff,
+                self.actual,
+                self.result,
+                self.telemetry,
+                self.accepted,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

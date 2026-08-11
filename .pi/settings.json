@@ -1,0 +1,38 @@
+{
+  "packages": [
+    "npm:pi-subagents@0.40.0"
+  ],
+  "subagents": {
+    "projectRootResolution": "git-root",
+    "asyncByDefault": true,
+    "fleetView": false,
+    "globalConcurrencyLimit": 5,
+    "agentOverrides": {
+      "explorer": {
+        "model": "openai-codex/gpt-5.6-luna",
+        "thinking": "high",
+        "acceptanceRole": "read-only"
+      },
+      "luna-fast-worker": {
+        "model": "openai-codex/gpt-5.6-luna",
+        "thinking": "high",
+        "acceptanceRole": "writer"
+      },
+      "luna-worker": {
+        "model": "openai-codex/gpt-5.6-luna",
+        "thinking": "xhigh",
+        "acceptanceRole": "writer"
+      },
+      "code-reviewer": {
+        "model": "openai-codex/gpt-5.6-sol",
+        "thinking": "high",
+        "acceptanceRole": "read-only"
+      },
+      "premortem": {
+        "model": "openai-codex/gpt-5.6-sol",
+        "thinking": "high",
+        "acceptanceRole": "read-only"
+      }
+    }
+  }
+}

@@ -298,7 +298,10 @@ class ReviewPacketUpdaterTests(unittest.TestCase):
         diff_path = self.root / "current.diff"
         contract_path.write_text(json.dumps(contract), encoding="utf-8")
         result_path.write_text(json.dumps(result), encoding="utf-8")
-        diff_path.write_text("--- a/a.txt\n+++ b/a.txt\n", encoding="utf-8")
+        diff_path.write_text(
+            "--- a/a.txt\n+++ b/a.txt\n--- a/z.txt\n+++ b/z.txt\n",
+            encoding="utf-8",
+        )
         semantic = {
             "Relevant Contracts And Callers": "caller evidence",
             "Browser Evidence": "NOT APPLICABLE",
@@ -318,6 +321,54 @@ class ReviewPacketUpdaterTests(unittest.TestCase):
             self.packet, contract_path, result_path, diff_path, semantic
         )
         self.assertIn(b"Structured handoff projection refreshed.", self.section_bodies()["Update Log"])
+
+    def test_structured_projection_rejects_diff_inventory_mismatch(self) -> None:
+        contract = {
+            "schema": "ofk.task.v2",
+            "task_id": "mismatch-task",
+            "revision": 1,
+            "flow_mode": "fast",
+            "goal": "Check exact diff paths",
+            "package": {
+                "id": "P1",
+                "owner": "luna-worker",
+                "write_allowlist": ["README.md"],
+            },
+            "checks": [{"id": "C1", "command": "python3 -B check.py"}],
+        }
+        result = {
+            "schema": "ofk.worker-result.v2",
+            "task_id": "mismatch-task",
+            "revision": 1,
+            "package_id": "P1",
+            "status": "passed",
+            "actual_changed_files": ["README.md"],
+            "delivered_behavior": "The inventory is canonical",
+            "checks": [{"id": "C1", "status": "pass", "evidence": "passed"}],
+            "assumptions": [],
+            "residual_risks": [],
+            "unrelated_failures": [],
+            "warnings": [],
+        }
+        contract_path = self.root / "mismatch-contract.json"
+        result_path = self.root / "mismatch-result.json"
+        diff_path = self.root / "mismatch.diff"
+        contract_path.write_text(json.dumps(contract), encoding="utf-8")
+        result_path.write_text(json.dumps(result), encoding="utf-8")
+        diff_path.write_text("--- a/other.txt\n+++ b/other.txt\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(updater.UpdateError, "diff paths disagree"):
+            updater.update_structured_packet(
+                self.root / "mismatch-packet.md",
+                contract_path,
+                result_path,
+                diff_path,
+                {
+                    "Relevant Contracts And Callers": "none",
+                    "Browser Evidence": "NOT APPLICABLE",
+                    "Known Gaps And Risks": "none",
+                },
+            )
 
 
 if __name__ == "__main__":
