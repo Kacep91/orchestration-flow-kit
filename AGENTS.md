@@ -9,6 +9,25 @@
   shared `skills/` directory remains canonical; do not copy its scripts or
   private skill trees into either integration.
 
+## Pi Runtime Policy
+
+- When this repository is active in native Pi, read `.pi/AGENTS.md` before
+  delegating. It is the project-specific policy for native discovery, roles,
+  chains, and review routing; the root flow and validators remain canonical.
+- The six tracked Pi roles disable pi-subagents' inferred acceptance with a
+  reason-bearing `acceptance` object. OFK validates worker and review result
+  contracts instead, so a native role or chain completion is transport only,
+  never semantic acceptance.
+- Before dispatching a review group's external DeepSeek or GLM lanes, run
+  `skills/pi-worker/scripts/check_review_usage.py` once for the group. Use its
+  selected route and model IDs, then invoke each external lane through
+  `skills/pi-worker/scripts/run_pi_worker.py` so its `.meta.json` transport
+  metadata remains canonical. Validate the report and metadata with the root
+  review validator; do not infer acceptance from a native chain exit status.
+- Guarded and pre-mortem lanes may use the direct DeepSeek fallback selected by
+  preflight. Strict strong review requires the OpenCode route because it also
+  needs GLM; a missing route is incomplete evidence, not a degraded pass.
+
 - Solve the requested problem with the smallest complete change. Apply KISS,
   DRY, Occam's razor, and YAGNI: reuse repository patterns and native APIs before
   adding local code.

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tomllib
+import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SYNC_SCRIPT = ROOT / "scripts" / "sync_codex_home.py"
 EXPECTED_ROLES = {
     "browser-tester",
     "code-reviewer",
@@ -134,6 +139,59 @@ class CodexOverlayTests(unittest.TestCase):
             self.assertIn("accessibility", document.lower())
             self.assertIn("NOT APPLICABLE", document)
             self.assertIn("accessible", document.lower())
+
+    def test_sync_check_and_apply_preserve_private_host_state(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex-overlay-test-") as temporary:
+            home = Path(temporary)
+            private_config = home / "config.toml"
+            private_agent = home / "agents" / "host-only.toml"
+            private_skill = home / "skills" / "host-only" / "SKILL.md"
+            private_config.write_text("host_setting = true\n", encoding="utf-8")
+            private_agent.parent.mkdir(parents=True)
+            private_agent.write_text("name = \"host-only\"\n", encoding="utf-8")
+            private_skill.parent.mkdir(parents=True)
+            private_skill.write_text("private skill\n", encoding="utf-8")
+
+            def run(*options: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, "-B", str(SYNC_SCRIPT), *options, "--codex-home", str(home)],
+                    cwd=ROOT,
+                    env={**dict(), "PYTHONDONTWRITEBYTECODE": "1"},
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+
+            before = run("--check")
+            self.assertEqual(before.returncode, 1, before.stderr)
+            self.assertIn("AGENTS.md", before.stdout)
+            applied = run("--apply")
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            after = run("--check")
+            self.assertEqual(after.returncode, 0, after.stderr)
+
+            self.assertEqual(private_config.read_text(encoding="utf-8"), "host_setting = true\n")
+            self.assertEqual(private_agent.read_text(encoding="utf-8"), "name = \"host-only\"\n")
+            self.assertEqual(private_skill.read_text(encoding="utf-8"), "private skill\n")
+            self.assertEqual(
+                (home / "AGENTS.md").read_bytes(),
+                (ROOT / "AGENTS.md").read_bytes(),
+            )
+            for source in sorted((ROOT / ".codex" / "agents").glob("*.toml")):
+                target = home / "agents" / source.name
+                self.assertEqual(target.read_bytes(), source.read_bytes())
+
+            manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+            skills = {
+                name
+                for names in manifest["skills"].values()
+                for name in names
+            }
+            for name in skills:
+                for source in (ROOT / "skills" / name).rglob("*"):
+                    if source.is_file():
+                        target = home / "skills" / name / source.relative_to(ROOT / "skills" / name)
+                        self.assertEqual(target.read_bytes(), source.read_bytes())
 
 
 if __name__ == "__main__":

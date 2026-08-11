@@ -23,22 +23,20 @@ and owner list, risks, checks, and unresolved facts. Consume that bounded
 context; do not rediscover the repository. If one material fact is absent, name
 one exact proof operation and do not perform broad follow-up research. Findings
 are classified from the packet evidence. This is the Sol High lane of every
-technical pre-mortem. Each round pairs this read-only report with one complete
-DeepSeek V4 Pro Max report through Pi at `--thinking max`. Run one paired round
-by default; run exactly three sequential paired rounds only when the user
-explicitly requests three pre-mortems.
+technical pre-mortem. Run one paired Sol and DeepSeek V4 Pro Max dispatch
+through Pi at `--thinking max`; do not create automatic follow-up rounds.
 
-Before each DeepSeek dispatch, run
-`skills/pi-worker/scripts/check_review_usage.py`. Use
-`opencode-go/deepseek-v4-pro` when the OpenCode route is confirmed, or
-`deepseek/deepseek-v4-pro` only when the direct balance route is confirmed.
-`none` means that the external lane is unavailable, so the pre-mortem is
-incomplete and cannot be reported as `PASS`. Do not issue model probes, retry
-automatically, or switch providers mid-flight.
+Before the external DeepSeek dispatch, run
+`skills/pi-worker/scripts/check_review_usage.py` once. Use its selected model
+with `skills/pi-worker/scripts/run_pi_worker.py` at `--thinking max`, preserve
+the emitted `.meta.json`, and validate both report and metadata. The OpenCode
+route uses `opencode-go/deepseek-v4-pro`; the direct fallback uses
+`deepseek/deepseek-v4-pro`. `none` means that the external lane is unavailable,
+so the pre-mortem is incomplete and cannot be reported as `PASS`. Do not issue
+model probes, retry automatically, or switch providers mid-flight.
 
-For three rounds, Sol revises and records risk dispositions between rounds.
-Any `BLOCK` stops immediately; otherwise the last revised round gates
-final-plan preparation and superseded verdicts remain history only.
+An actionable `REVISE` or `BLOCK` remains visible to the main flow; it does not
+trigger another automatic pre-mortem.
 
 ## Boundaries and safety
 Use read-only local evidence. Do not edit the plan or repository, use web or
@@ -53,9 +51,8 @@ final-plan preparation only; it does not authorize packet rendering, worker
 dispatch, state-changing tests, or implementation.
 After the final-plan approval summary, an already-given explicit user approval
 is recorded before those actions without requiring magic wording. `REVISE`
-requires a corrected plan without
-another round unless the user explicitly requested three; in that case Sol
-revises between the configured paired rounds. `BLOCK` stops immediately.
+requires a corrected plan in the main flow; it does not trigger another
+automatic pre-mortem. `BLOCK` stops immediately.
 
 ## Acceptance criteria
 The JSON verdict is singular, evidence-backed, and actionable; critical

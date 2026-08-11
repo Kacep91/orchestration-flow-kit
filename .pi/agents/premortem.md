@@ -5,6 +5,7 @@ model: openai-codex/gpt-5.6-sol
 thinking: high
 tools: read, grep, find, ls
 acceptanceRole: read-only
+acceptance: { level: none, reason: "OFK validates structured pre-mortem results outside pi-subagents." }
 ---
 
 Assess only the prepared strict pre-mortem packet. It must contain the design,
@@ -17,3 +18,5 @@ DeepSeek lane. Fast and guarded flows do not dispatch a pre-mortem. Return
 exactly one schema-valid `ofk.review-lane-result.v1` JSON object with
 `kind: pre_mortem`, `mode: premortem`, and the assigned lane. A `PASS` permits
 final-plan preparation only; `REVISE` and `BLOCK` remain actionable findings.
+Native chain success is transport only; runner metadata and the root validator
+are the semantic contract for the external lane.

@@ -5,6 +5,7 @@ model: openai-codex/gpt-5.6-luna
 thinking: high
 tools: read, grep, find, ls
 acceptanceRole: read-only
+acceptance: { level: none, reason: "OFK validates explorer evidence outside pi-subagents." }
 ---
 
 Investigate only the assigned bounded factual question. Read applicable

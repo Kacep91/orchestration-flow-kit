@@ -51,6 +51,15 @@ repository is the active project.
   separate Sol plus DeepSeek pre-mortem group. Missing external evidence is
   incomplete, not a pass.
 
+Before dispatching a review group's external lanes, run
+`skills/pi-worker/scripts/check_review_usage.py` once for the group. Use its
+selected route and model IDs, then dispatch each DeepSeek or GLM lane through
+`skills/pi-worker/scripts/run_pi_worker.py` with `--thinking max`;
+the runner's `.meta.json` is the canonical transport metadata. Guarded and
+pre-mortem may use the selected direct DeepSeek fallback, while strict strong
+review requires OpenCode. A native chain's successful transport is never
+semantic acceptance.
+
 Sol owns classification, approval, routing, integration, and final decisions.
 Child roles consume one bounded packet and never delegate.
 
@@ -110,12 +119,15 @@ strict record an already-given owner instruction as `APPROVED` or
   a targeted follow-up wave whenever the evidence packet exposes a concrete gap.
 - Fast: call `subagent({ agent: "luna-worker", task: <rendered packet>,
   async: true })`; after successful checks, run `fast-code-review`.
-- Guarded: after accepted worker output and focused checks, run
-  `/run-chain guarded-code-review -- <prepared reviewer packet>`.
+- Guarded: after accepted worker output and focused checks, run the native Sol
+  lane from `/run-chain guarded-code-review -- <prepared reviewer packet>` and
+  dispatch the external lane through the preflight and runner above.
 - Strict review: run `/run-chain strict-code-review -- <prepared reviewer
-  packet>` only after explicit strict selection.
+  packet>` only after explicit strict selection, with DeepSeek and GLM
+  dispatched through the preflight and runner above.
 - Strict pre-mortem: run `/run-chain strict-premortem -- <prepared pre-mortem
-  packet>` only after explicit strict selection.
+  packet>` only after explicit strict selection, with the external lane
+  dispatched through the preflight and runner above.
 
 Use native `subagent_wait` or status notifications for async completion. Do not
 launch a nested Pi subprocess for native roles or chains.

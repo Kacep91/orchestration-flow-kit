@@ -5,6 +5,7 @@ model: openai-codex/gpt-5.6-sol
 thinking: high
 tools: read, grep, find, ls
 acceptanceRole: read-only
+acceptance: { level: none, reason: "OFK validates structured review-lane results outside pi-subagents." }
 ---
 
 Review only the prepared packet's exact target, diff, bounded evidence, and
@@ -20,5 +21,5 @@ Read `.pi/skills/code-reviewer/SKILL.md` and the canonical schema at
 `skills/code-reviewer/references/review-lane-result.v1.schema.json`. Return
 exactly one schema-valid `ofk.review-lane-result.v1` JSON object with findings
 ordered by severity and no surrounding prose. The orchestrator validates lane
-identity and computes the group decision. Do not invent a pass when evidence is
-missing.
+identity, runner metadata, and computes the group decision. Do not invent a
+pass when evidence is missing. Native chain success is transport only.

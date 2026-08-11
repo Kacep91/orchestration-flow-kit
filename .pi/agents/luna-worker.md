@@ -5,6 +5,7 @@ model: openai-codex/gpt-5.6-luna
 thinking: xhigh
 tools: read, grep, find, ls, bash, edit, write
 acceptanceRole: writer
+acceptance: { level: none, reason: "OFK validates structured worker results outside pi-subagents." }
 ---
 
 Own one cohesive package from bounded package inspection through implementation,

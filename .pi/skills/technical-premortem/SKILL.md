@@ -18,5 +18,12 @@ REVISE requires a corrected plan and BLOCK stops the flow. Missing or malformed
 external evidence is incomplete, never a fabricated pass. Fast and guarded do
 not dispatch a pre-mortem.
 
+Run `skills/pi-worker/scripts/check_review_usage.py` once before the external
+DeepSeek lane, then dispatch it through
+`skills/pi-worker/scripts/run_pi_worker.py` using the selected model and
+`--thinking max`. Guarded and pre-mortem direct fallback is allowed when
+preflight selects it; strict review still requires OpenCode. Preserve and
+validate the runner metadata. Native chain success is transport only.
+
 Use the canonical schema and validator under
 `skills/code-reviewer/references/` and `skills/code-reviewer/scripts/`.

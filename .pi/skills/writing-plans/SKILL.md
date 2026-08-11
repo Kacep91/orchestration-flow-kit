@@ -19,6 +19,13 @@ approval without requiring magic chat wording. The normal stage facade invokes
 the root canonical renderer; do not call the lower-level renderer separately
 during normal flow.
 
+Before a review group's external lanes, run
+`skills/pi-worker/scripts/check_review_usage.py` once for the group and dispatch
+each selected model through
+`skills/pi-worker/scripts/run_pi_worker.py`. Keep its transport metadata with
+the report; a native chain success is not semantic acceptance. Direct DeepSeek
+fallback is valid for guarded and pre-mortem, while strict requires OpenCode.
+
 The worker returns exactly `ofk.worker-result.v2`. Normal flow runs the declared
 checks and `flow_stage.py finish`; the actual changed-file inventory is
 canonical. The lower-level validator remains a root canonical primitive for

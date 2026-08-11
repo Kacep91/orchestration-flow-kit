@@ -8,6 +8,14 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CUSTOM_ROLES = (
+    "code-reviewer",
+    "explorer",
+    "luna-fast-worker",
+    "luna-worker",
+    "premortem",
+    "simple-code-reviewer",
+)
 
 
 EXPECTED_FILES = {
@@ -104,6 +112,14 @@ class PiOverlayTests(unittest.TestCase):
         self.assertNotIn("api_key =", overlay.lower())
         self.assertNotIn("access_token =", overlay.lower())
 
+    def test_custom_roles_disable_native_acceptance_with_reasons(self) -> None:
+        for role in CUSTOM_ROLES:
+            frontmatter = (ROOT / ".pi" / "agents" / f"{role}.md").read_text(
+                encoding="utf-8"
+            ).split("---", 2)[1]
+            self.assertRegex(frontmatter, r"(?m)^acceptance:\s*\{.*level:\s*none")
+            self.assertRegex(frontmatter, r"(?m)^acceptance:\s*\{.*reason:\s*\"[^\"]+\"")
+
     def test_saved_chains_use_native_roles_and_expected_lanes(self) -> None:
         fast = self._load_chain("fast-code-review.chain.json")
         fast_step = fast["chain"][0]
@@ -115,59 +131,37 @@ class PiOverlayTests(unittest.TestCase):
         guarded = self._load_chain("guarded-code-review.chain.json")
         self.assertEqual(guarded["name"], "guarded-code-review")
         self.assertEqual(len(guarded["chain"]), 1)
-        guarded_steps = guarded["chain"][0]["parallel"]
-        self.assertEqual(guarded["chain"][0]["concurrency"], 2)
-        self.assertEqual({step["as"] for step in guarded_steps}, {"sol", "deepseek"})
-        self.assertEqual(
-            next(step for step in guarded_steps if step["as"] == "sol")["model"],
-            "openai-codex/gpt-5.6-sol:high",
-        )
-        self.assertEqual(
-            next(step for step in guarded_steps if step["as"] == "deepseek")["model"],
-            "opencode-go/deepseek-v4-pro:max",
-        )
-        for step in guarded_steps:
-            self.assertIn("mode ordinary", step["task"])
+        guarded_step = guarded["chain"][0]
+        self.assertEqual(guarded_step["as"], "sol")
+        self.assertEqual(guarded_step["model"], "openai-codex/gpt-5.6-sol:high")
+        self.assertIn("mode ordinary", guarded_step["task"])
 
         strict = self._load_chain("strict-code-review.chain.json")
-        strict_steps = strict["chain"][0]["parallel"]
-        self.assertEqual(strict["chain"][0]["concurrency"], 3)
-        self.assertFalse(strict["chain"][0]["failFast"])
-        self.assertEqual(
-            {step["as"] for step in strict_steps}, {"sol", "deepseek", "glm"}
-        )
-        self.assertEqual(
-            {step["agent"] for step in strict_steps}, {"code-reviewer"}
-        )
-        self.assertEqual(
-            next(step for step in strict_steps if step["as"] == "deepseek")["model"],
-            "opencode-go/deepseek-v4-pro:max",
-        )
-        self.assertEqual(
-            next(step for step in strict_steps if step["as"] == "glm")["model"],
-            "opencode-go/glm-5.2:max",
-        )
-        for step in strict_steps:
-            self.assertIn("mode strong", step["task"])
+        strict_step = strict["chain"][0]
+        self.assertEqual(strict_step["as"], "sol")
+        self.assertEqual(strict_step["agent"], "code-reviewer")
+        self.assertEqual(strict_step["model"], "openai-codex/gpt-5.6-sol:high")
+        self.assertIn("mode strong", strict_step["task"])
 
         premortem = self._load_chain("strict-premortem.chain.json")
-        premortem_steps = premortem["chain"][0]["parallel"]
-        self.assertEqual(
-            {step["as"] for step in premortem_steps}, {"sol", "deepseek"}
-        )
-        self.assertEqual(
-            {step["agent"] for step in premortem_steps}, {"premortem"}
-        )
-        for step in premortem_steps:
-            self.assertIn("mode premortem", step["task"])
+        premortem_step = premortem["chain"][0]
+        self.assertEqual(premortem_step["as"], "sol")
+        self.assertEqual(premortem_step["agent"], "premortem")
+        self.assertEqual(premortem_step["model"], "openai-codex/gpt-5.6-sol:high")
+        self.assertIn("mode premortem", premortem_step["task"])
 
-        for step in (*strict_steps, *premortem_steps, *guarded_steps, fast_step):
+        native_steps = (fast_step, guarded_step, strict_step, premortem_step)
+        for step in native_steps:
             self.assertEqual(
                 step["outputSchema"],
-                "skills/code-reviewer/references/review-lane-result.v1.schema.json",
+                "../../skills/code-reviewer/references/review-lane-result.v1.schema.json",
             )
-            self.assertTrue((ROOT / step["outputSchema"]).is_file())
+            self.assertTrue(
+                (ROOT / ".pi" / "chains" / step["outputSchema"]).resolve().is_file()
+            )
             self.assertNotIn("/Users/", step["outputSchema"])
+            self.assertNotIn("opencode-go/", step["model"])
+            self.assertNotIn("deepseek/", step["model"])
 
     def test_overlay_documents_simplified_modes_and_v2_result(self) -> None:
         overlay = "\n".join(
@@ -182,7 +176,9 @@ class PiOverlayTests(unittest.TestCase):
         self.assertIn("stage-start context bundle", overlay)
         self.assertIn("dependent calls, writes, and checks", overlay)
         self.assertNotIn("ofk.worker-result.v1", overlay)
-        self.assertNotIn("run_pi_worker.py", overlay)
+        self.assertIn("run_pi_worker.py", overlay)
+        self.assertIn("check_review_usage.py", overlay)
+        self.assertIn("native chain success is transport only", overlay.lower())
         self.assertNotIn("mandatory paired", overlay.lower())
         self.assertNotIn("review for every", overlay.lower())
         self.assertIn("skills/writing-plans/scripts", overlay)
