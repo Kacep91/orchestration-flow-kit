@@ -14,18 +14,18 @@ an approved-contract clone.
 
 Fast uses one complete `task.json` without `plan.md` or approval and runs the
 mandatory Sol Low `simple-code-reviewer` lane after the worker and finish.
-Guarded and strict retain `plan.md` and recorded approval. Guarded runs Sol High plus DeepSeek V4 Pro Max. Strict code review runs
-Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max; strict pre-mortem remains a
-separate Sol plus DeepSeek group. Guarded and strict record already-given
-approval without requiring magic chat wording. The normal stage facade invokes
-the root canonical renderer; do not call the lower-level renderer separately
-during normal flow.
+Guarded and strict retain `plan.md` and recorded approval. Guarded runs Sol High
+plus DeepSeek V4 Pro Max. Strict code review runs Sol High, DeepSeek V4 Pro Max,
+and GLM 5.2 Max; strict pre-mortem remains a separate Sol plus DeepSeek group.
+Guarded and strict record already-given approval without requiring magic chat
+wording. The normal stage facade invokes the root canonical renderer; do not
+call the lower-level renderer separately during normal flow.
 
 Before a review group's external lanes, run
 `skills/pi-worker/scripts/check_review_usage.py` once for the group and dispatch
 each selected model through
 `skills/pi-worker/scripts/run_pi_worker.py`. Keep its transport metadata with
-the report; a native chain success is not semantic acceptance. Direct DeepSeek
+the report; native subagent completion is not semantic acceptance. Direct DeepSeek
 fallback is valid for guarded and pre-mortem, while strict requires OpenCode.
 
 The worker returns exactly `ofk.worker-result.v2`. Normal flow uses
@@ -37,8 +37,8 @@ maintenance. Same-owner retries carry only a failure delta and never replace
 the initial packet, identity, scope, or checks.
 
 Map every acceptance criterion to a declared check or deterministic packet,
-ledger, inventory, diff, or review evidence location. Keep Pi native roles and
-chains task-agnostic; task-local context belongs in the rendered packet.
+ledger, inventory, diff, or review evidence location. Keep Pi native roles
+task-agnostic; task-local context belongs in the rendered packet.
 
 Start one named logical stage with the canonical `flow_stage.py start` facade.
 Its one JSON bundle includes cwd/git/task context and the complete worker prompt.

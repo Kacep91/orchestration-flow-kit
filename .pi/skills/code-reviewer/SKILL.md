@@ -11,13 +11,12 @@ context. An incomplete packet is incomplete evidence.
 
 ## Modes
 
-Fast runs the mandatory Sol Low `simple-code-reviewer` lane through
-`.pi/chains/fast-code-review.chain.json` and emits simple wire mode. Guarded
-runs Sol High through `.pi/chains/guarded-code-review.chain.json` and DeepSeek
-through the external runner in ordinary wire mode. Strict code review runs Sol
-High through `.pi/chains/strict-code-review.chain.json`, with DeepSeek and GLM
-through the external runner in strong wire mode. Strict pre-mortem uses the Sol
-premortem chain plus an external DeepSeek lane. The group validator at
+Fast dispatches the native `simple-code-reviewer` role and emits simple wire
+mode. Guarded dispatches the native `code-reviewer` role for Sol High and uses
+the external runner for DeepSeek in ordinary wire mode. Strict code review
+dispatches `code-reviewer` for Sol High, with DeepSeek and GLM through the
+external runner in strong wire mode. Strict pre-mortem dispatches the native
+`premortem` role plus an external DeepSeek lane. The group validator at
 `skills/code-reviewer/scripts/validate_review_lane_result.py` is the semantic
 decision; transport success is not acceptance.
 
@@ -30,8 +29,8 @@ then run each DeepSeek or GLM lane through
 `--thinking max`. Keep the runner's `.meta.json` beside the report and pass both
 to the root validator. Guarded and pre-mortem may use
 the selected direct DeepSeek fallback; strict strong review requires OpenCode.
-The native saved chain is a route description and transport convenience only;
-its successful completion never replaces semantic report or metadata validation.
+Native subagent completion never replaces semantic report or metadata
+validation.
 
 ## Packet And Result
 

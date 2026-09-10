@@ -1,11 +1,11 @@
 ---
-name: luna-worker
 description: Native Luna worker for one bounded behavior package
 model: openai-codex/gpt-5.6-luna
 thinking: xhigh
 tools: read, grep, find, ls, bash, edit, write
-acceptanceRole: writer
-acceptance: { level: none, reason: "OFK validates structured worker results outside pi-subagents." }
+prompt_mode: replace
+run_in_background: true
+locked: [model, thinking]
 ---
 
 Own one cohesive package from bounded package inspection through implementation,

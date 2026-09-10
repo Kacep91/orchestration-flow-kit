@@ -1,150 +1,135 @@
 # Pi Native Overlay
 
-This directory is the tracked project overlay for native `pi-subagents` roles
-and saved chains. Pi loads the role frontmatter and chain JSON through its
-native project/package discovery; this repository does not add an installer or
-sync layer. Pi discovers `.pi/agents` and `.pi/chains` directly when this
-repository is the active project.
+This directory is the tracked Pi project overlay. Pi loads the package list
+from `.pi/settings.json`, runtime tuning from `.pi/subagents.json`, and custom
+roles from `.pi/agents/*.md`. The current runtime is
+`@gotgenes/pi-subagents`; it does not load `.pi/chains`.
+
+Host credentials, provider configuration, sessions, transcripts, extensions,
+and private skills stay outside the repository. Root `skills/` remains the
+canonical source for OFK scripts, schemas, validators, and result contracts.
 
 ## Owner Override
 
 - A clear current-turn owner instruction may waive repository-local planning,
-  approval sequencing, pre-mortem, or review gates. Record it as
-  `OWNER_OVERRIDE` or `SKIPPED_BY_OWNER`, never as a fabricated pass.
-- Approval is valid when stated; it does not depend on an artifact first being
-  moved to `PENDING`. Repeat approval only for a real scope, behavior, or risk
-  change.
-- Findings are advisory unless the user explicitly selected strict gating.
-  They do not expand scope or veto an owner override. Safety, destructive Git,
-  data-loss, security, and operation-specific consent boundaries remain hard.
+  approval, pre-mortem, or review gates. Record the skipped evidence as
+  `OWNER_OVERRIDE` or `SKIPPED_BY_OWNER`, never as `PASS`.
+- An override does not waive system limits, tool permissions, destructive Git
+  consent, security, or data-loss boundaries.
+- Reviewer suggestions do not expand scope unless the owner accepts them.
 
-## Discovery Routing
+## Roles And Routing
 
-- Read one exact authoritative source directly for one deterministic fact.
-- For every broader repository search, call-path or ownership map, or evidence
-  collection task, dispatch the native `explorer` role by default. Give one
-  bounded question to each explorer and parallelize only independent questions.
-  Every nontrivial repository-dependent task gets at least one explorer prepass
-  unless the required evidence is already supplied.
-- Sol autonomously chooses the number, boundaries, order, and follow-up waves of
-  evidence subagents; no separate user confirmation is needed for dispatch.
-  Delegate repository reading, not interpretation of user intent or final
-  product decisions.
-- Explorer output contains exact paths, 1-based lines, short raw excerpts,
-  facts, inferences, unknowns, and confidence. Trust cited routine facts and do
-  not repeat delegated searches. Sol rereads only decision-critical,
-  conflicting, uncertain, security/data-loss-sensitive evidence and the final
-  integrated diff.
-- Never select `deepseek-explorer` automatically or as fallback. It may run only
-  when the user explicitly requests that role.
+Use `subagent` with the exact role filename as `subagent_type`. All project
+roles default to background execution and lock their model and thinking level;
+the caller supplies the bounded prompt and description.
+
+```text
+subagent({
+  subagent_type: "explorer",
+  prompt: "<bounded evidence question>",
+  description: "Map the target flow",
+  run_in_background: true
+})
+```
+
+The six project roles are:
+
+- `explorer`: read-only Luna High evidence collection;
+- `luna-worker`: Luna XHigh implementation for one cohesive package;
+- `luna-fast-worker`: Luna High implementation for mechanical work only;
+- `simple-code-reviewer`: read-only Sol Low fast review;
+- `code-reviewer`: read-only Sol High guarded or strict review;
+- `premortem`: read-only Sol High pre-mortem for explicit strict flow.
+
+Children cannot spawn other children. The package removes `subagent`,
+`get_subagent_result`, and `steer_subagent` from every child toolset. Read-only
+roles omit `bash`, `edit`, and `write`; worker roles receive only the built-in
+repository tools they need.
+
+For one deterministic fact from one authoritative source, read it directly.
+For broader repository search, call-path mapping, ownership lookup, or evidence
+collection, dispatch one bounded `explorer` by default. Use a second explorer
+only for an independent question or a concrete follow-up gap. Never select
+`deepseek-explorer` unless the user explicitly requests it.
 
 ## Flow Modes
 
-- `fast` is the default. Exact bounded fast work uses `task.json` without
-  `plan.md` or approval. Dispatch one `luna-worker` package, let `finish`
-  execute its declared checks authoritatively, validate `ofk.worker-result.v2`,
-  and run the mandatory Sol Low `simple-code-reviewer` lane in simple wire mode.
-- `guarded` dispatches the worker and then the saved
-  `guarded-code-review` chain for Sol High plus DeepSeek V4 Pro Max in ordinary
-  wire mode; guarded and strict retain `plan.md` and recorded approval.
-- `strict` is explicit only. Use `strict-code-review` for Sol High, DeepSeek
-  V4 Pro Max, and GLM 5.2 Max in strong wire mode, or `strict-premortem` for the
-  separate Sol plus DeepSeek pre-mortem group. Missing external evidence is
-  incomplete, not a pass.
+- `fast` is the default. Use one worker package, run `flow_stage.py finish`,
+  then dispatch `simple-code-reviewer` with the prepared review packet.
+- `guarded` keeps its plan and recorded approval. After accepted worker checks,
+  dispatch `code-reviewer` for the Sol lane and use the root Pi runner for the
+  external DeepSeek lane.
+- `strict` is explicit only. Dispatch `code-reviewer` for Sol and the selected
+  external DeepSeek and GLM lanes. A strict pre-mortem is a separate
+  `premortem` plus external DeepSeek group.
 
-Before dispatching a review group's external lanes, run
-`skills/pi-worker/scripts/check_review_usage.py` once for the group. Use its
-selected route and model IDs, then dispatch each DeepSeek or GLM lane through
-`skills/pi-worker/scripts/run_pi_worker.py` with `--thinking max`;
-the runner's `.meta.json` is the canonical transport metadata. Guarded and
-pre-mortem may use the selected direct DeepSeek fallback, while strict strong
-review requires OpenCode. A native chain's successful transport is never
-semantic acceptance.
+Run `skills/pi-worker/scripts/check_review_usage.py` once before a review
+group's external lanes. Use the selected route and model IDs, invoke each
+external lane through `skills/pi-worker/scripts/run_pi_worker.py`, and retain
+its `.meta.json`. Native subagent completion and external transport success are
+not semantic acceptance; validate every structured result with the root review
+validator.
 
-Sol owns classification, approval, routing, integration, and final decisions.
-Child roles consume one bounded packet and never delegate.
+Consequence risk chooses the mode. Discovery uncertainty chooses zero, one, or
+at most two explorers. Implementation breadth chooses one worker per cohesive
+package and adds workers only for disjoint write scopes. Do not average these
+axes or infer `strict`.
 
-Run `skills/writing-plans/scripts/flow_stage.py start` once for the stage
-context bundle. After it returns, batch remaining known-independent read-only
-tool calls; dependent calls and writes remain sequential. Do not reread
-stage-covered repository or task facts unless they conflict, become stale after
-a write, or execution resumes. The facade executes only task-declared checks.
+## Task Lifecycle
 
-Packages may span tightly coupled files. Parallel packages require disjoint
-write scopes and contracts, with one writer per target per wave. Sol verifies
-the integrated state and protects foreign changes.
+Guarded and strict changes use `.tasks/<slug>/plan.md` and one
+`.tasks/<slug>/task.json`. Exact delegated fast work may begin with only the
+task JSON. It contains identity, revision, goal, package allowlists, declared
+checks, and `flow_mode`; every acceptance criterion maps to a check or a stable
+evidence location.
 
-## Native Roles
+Run the lifecycle once as:
 
-`explorer` is the default read-only search and evidence role. `luna-worker` owns
-one behavior package from bounded package discovery through focused checks and
-its local fix loop; it does not repeat a supplied broad evidence search.
-`luna-fast-worker` is only for tightly bounded mechanical work. `code-reviewer`,
-`simple-code-reviewer`, and `premortem` are read-only packet-first roles. Saved
-chains provide routing for each review lane.
+1. `skills/writing-plans/scripts/flow_stage.py start` captures the baseline,
+   validates the contract, and renders the worker packet.
+2. Dispatch one `luna-worker` or `luna-fast-worker` per disjoint package.
+3. The worker edits only its allowlist, runs focused checks as useful, inspects
+   its diff, and returns one `ofk.worker-result.v2` object.
+4. `flow_stage.py finish` verifies the task digest, reruns every declared check
+   from the repository root, then builds the exact diff and NUL-delimited
+   actual inventory.
+5. Build one reviewer packet and dispatch the mode's review lanes.
 
-## Canonical Artifacts
+The actual inventory is authoritative. Identity mismatch, path or symlink
+escape, writes outside the allowlist, false passed checks, and unconsented
+security, data-loss, or destructive operations are hard failures. Missing
+provider or reviewer evidence is `incomplete`, not a pass.
 
-The root `skills/` directory remains the source for Python tools, validators,
-schemas, and result contracts. Pi guidance references those tools; it does not
-duplicate scripts under `.pi/`. Task JSON is the single task contract and the
-worker returns `ofk.worker-result.v2`.
+After the stage-start bundle, batch only known-independent reads. Keep dependent
+reads, writes, and checks ordered. Do not repeat stage-covered discovery unless
+evidence conflicts, a relevant write makes it stale, or execution resumes.
 
-Each acceptance criterion maps to a declared check or deterministic evidence
-location. Sol, not the worker, owns failure streaks. A task-owned retry records
-the stable fingerprint, hypothesis, evidence, and reset reason and stays with
-the same owner; the fifth matching failure requires a material re-plan unless
-the owner explicitly overrides that limit.
+## Waiting And Recovery
 
-Use the root `skills/writing-plans/scripts/flow_stage.py` facade for normal
-stage start and finish. Its lower-level `render_worker_packet.py` and
-`validate_worker_result.py`, plus
-`skills/handoff/scripts/update_review_packet.py` and
-`skills/code-reviewer/scripts/validate_review_lane_result.py`, remain canonical
-for primitive maintenance and review work.
+After a background dispatch, continue independent work or wait once with:
 
-The complete lifecycle is `start -> worker -> finish`.
-`finish` verifies the canonical contract digest, executes every declared check
-from the repository root, and only after success builds the exact diff and
-NUL-delimited actual inventory before any reviewer packet is prepared. A failed
-or timed-out check leaves finish telemetry and cannot publish accepted output.
-Record check command, identity, exit status, and evidence provenance; rerun
-affected checks after every in-scope write. Keep
-stable role policy and schemas before dynamic task and diff content for
-cache-prefix hygiene. Fast dispatch has no magic approval wording; guarded and
-strict record an already-given owner instruction as `APPROVED` or
-`OWNER_OVERRIDE` in the task contract.
+```text
+get_subagent_result({ agent_id: "<id>", wait: true })
+```
 
-## Native Invocation
+Do not poll progress, ask for partial output, launch a duplicate, or steer an
+agent merely to make it finish sooner. `steer_subagent` is reserved for user
+cancellation or redirect, a newer scope conflict, a safety stop, or a declared
+timeout with concrete stuck evidence. A completion notification is sufficient;
+do not fetch the same terminal status again.
 
-- Discovery: call `subagent({ agent: "explorer", task: <bounded evidence
-  question>, async: true })`. Do not substitute `deepseek-explorer` unless the
-  user explicitly named it. Sol may launch additional independent explorers or
-  a targeted follow-up wave whenever the evidence packet exposes a concrete gap.
-- Fast: call `subagent({ agent: "luna-worker", task: <rendered packet>,
-  async: true })`; after successful checks, run `fast-code-review`.
-- Guarded: after accepted worker output and focused checks, run the native Sol
-  lane from `/run-chain guarded-code-review -- <prepared reviewer packet>` and
-  dispatch the external lane through the preflight and runner above.
-- Strict review: run `/run-chain strict-code-review -- <prepared reviewer
-  packet>` only after explicit strict selection, with DeepSeek and GLM
-  dispatched through the preflight and runner above.
-- Strict pre-mortem: run `/run-chain strict-premortem -- <prepared pre-mortem
-  packet>` only after explicit strict selection, with the external lane
-  dispatched through the preflight and runner above.
+If a child asks a question through `ask_parent`, answer by resuming the same
+agent ID. A background child's `notify_parent` update is informational and does
+not transfer ownership back to the parent.
 
-Use native `subagent_wait` or status notifications for async completion. Do not
-launch a nested Pi subprocess for native roles or chains.
-
-After an interrupted or compacted continuation, reread the plan and task/result
-state and reconcile status, current diff, NUL-delimited inventory, and active
-package before changing state. Do not add normal-path checkpoint machinery.
+After interruption or compaction, reread the active task artifacts once and
+reconcile status, current diff, NUL-delimited inventory, and package ownership
+before the next write.
 
 ## Boundaries
 
-Preserve the packet allowlist and foreign changes. Do not add installers,
-leases, locks, provider probes, automatic retries, settings, extensions,
-sessions, or bidirectional synchronization. A native transport success is not
-semantic acceptance; validate structured reports before changing flow state.
-One preflight pins a strict route for the group; do not switch providers
-mid-flight. Missing or malformed lane evidence is `incomplete`.
+Preserve foreign changes and package allowlists. Do not add installer wrappers,
+sync layers, leases, host locks, provider probes, automatic retries, or copied
+root scripts under `.pi/`. Do not store `.pi/output`, sessions, credentials,
+private paths, or host-wide settings in Git.

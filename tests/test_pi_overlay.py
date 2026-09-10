@@ -4,211 +4,167 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CUSTOM_ROLES = (
-    "code-reviewer",
-    "explorer",
-    "luna-fast-worker",
-    "luna-worker",
-    "premortem",
-    "simple-code-reviewer",
-)
+PI = ROOT / ".pi"
 
+ROLE_SPECS = {
+    "explorer": ("openai-codex/gpt-5.6-luna", "high", False),
+    "luna-fast-worker": ("openai-codex/gpt-5.6-luna", "high", True),
+    "luna-worker": ("openai-codex/gpt-5.6-luna", "xhigh", True),
+    "code-reviewer": ("openai-codex/gpt-5.6-sol", "high", False),
+    "simple-code-reviewer": ("openai-codex/gpt-5.6-sol", "low", False),
+    "premortem": ("openai-codex/gpt-5.6-sol", "high", False),
+}
+
+SUPPORTED_FRONTMATTER = {
+    "description",
+    "display_name",
+    "tools",
+    "model",
+    "thinking",
+    "max_turns",
+    "prompt_mode",
+    "inherit_context",
+    "run_in_background",
+    "enabled",
+    "locked",
+}
 
 EXPECTED_FILES = {
     ".pi/AGENTS.md",
     ".pi/README.md",
-    ".pi/agents/code-reviewer.md",
-    ".pi/agents/simple-code-reviewer.md",
-    ".pi/agents/explorer.md",
-    ".pi/agents/luna-fast-worker.md",
-    ".pi/agents/luna-worker.md",
-    ".pi/agents/premortem.md",
-    ".pi/chains/fast-code-review.chain.json",
-    ".pi/chains/guarded-code-review.chain.json",
-    ".pi/chains/strict-code-review.chain.json",
-    ".pi/chains/strict-premortem.chain.json",
+    ".pi/settings.json",
+    ".pi/subagents.json",
+    *{f".pi/agents/{role}.md" for role in ROLE_SPECS},
     ".pi/skills/code-reviewer/SKILL.md",
     ".pi/skills/handoff/SKILL.md",
     ".pi/skills/systematic-debugging/SKILL.md",
     ".pi/skills/technical-premortem/SKILL.md",
     ".pi/skills/writing-plans/SKILL.md",
-    ".pi/settings.json",
 }
 
 
+def frontmatter(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        raise AssertionError(f"missing frontmatter: {path}")
+    raw = text.split("---", 2)[1]
+    values: dict[str, str] = {}
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"([a-z_]+):\s*(.*)", line)
+        if match is None:
+            raise AssertionError(f"unsupported frontmatter syntax in {path}: {line}")
+        values[match.group(1)] = match.group(2)
+    return values
+
+
 class PiOverlayTests(unittest.TestCase):
-    def test_native_overlay_files_and_no_script_copy(self) -> None:
+    def test_native_overlay_inventory_has_no_obsolete_chains_or_script_copies(self) -> None:
         for relative in sorted(EXPECTED_FILES):
             self.assertTrue((ROOT / relative).is_file(), relative)
 
-        self.assertFalse((ROOT / ".pi" / "scripts").exists())
-        for skill in (
-            "code-reviewer",
-            "handoff",
-            "systematic-debugging",
-            "technical-premortem",
-            "writing-plans",
-        ):
-            self.assertFalse((ROOT / ".pi" / "skills" / skill / "scripts").exists())
+        self.assertFalse(any((PI / "chains").glob("*")))
+        self.assertFalse((PI / "scripts").exists())
+        for skill in (PI / "skills").iterdir():
+            self.assertFalse((skill / "scripts").exists(), skill)
         self.assertFalse((ROOT / ".codex" / "skills").exists())
 
-    def test_project_settings_are_minimal_and_sanitized(self) -> None:
-        settings = json.loads((ROOT / ".pi" / "settings.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(settings), {"packages", "subagents"})
-        self.assertEqual(settings["packages"], ["npm:pi-subagents@0.40.0"])
+    def test_current_package_and_runtime_settings_are_separate(self) -> None:
+        settings = json.loads((PI / "settings.json").read_text(encoding="utf-8"))
         self.assertEqual(
-            settings["subagents"],
+            settings,
+            {"packages": ["npm:@gotgenes/pi-subagents@21.4.0"]},
+        )
+
+        runtime = json.loads((PI / "subagents.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            runtime,
             {
-                "projectRootResolution": "git-root",
-                "asyncByDefault": True,
-                "fleetView": False,
-                "globalConcurrencyLimit": 5,
-                "agentOverrides": {
-                    "explorer": {
-                        "model": "openai-codex/gpt-5.6-luna",
-                        "thinking": "high",
-                        "acceptanceRole": "read-only",
-                    },
-                    "luna-fast-worker": {
-                        "model": "openai-codex/gpt-5.6-luna",
-                        "thinking": "high",
-                        "acceptanceRole": "writer",
-                    },
-                    "luna-worker": {
-                        "model": "openai-codex/gpt-5.6-luna",
-                        "thinking": "xhigh",
-                        "acceptanceRole": "writer",
-                    },
-                    "code-reviewer": {
-                        "model": "openai-codex/gpt-5.6-sol",
-                        "thinking": "high",
-                        "acceptanceRole": "read-only",
-                    },
-                    "simple-code-reviewer": {
-                        "model": "openai-codex/gpt-5.6-sol",
-                        "thinking": "low",
-                        "acceptanceRole": "read-only",
-                    },
-                    "premortem": {
-                        "model": "openai-codex/gpt-5.6-sol",
-                        "thinking": "high",
-                        "acceptanceRole": "read-only",
-                    },
-                },
+                "maxConcurrent": 5,
+                "abortAllOnInterrupt": False,
+                "midRunUpdates": True,
             },
         )
 
+    def test_roles_use_only_supported_current_frontmatter(self) -> None:
+        for role, (model, thinking, writes) in ROLE_SPECS.items():
+            path = PI / "agents" / f"{role}.md"
+            values = frontmatter(path)
+            self.assertLessEqual(set(values), SUPPORTED_FRONTMATTER, role)
+            self.assertNotIn("name", values, role)
+            self.assertNotIn("acceptance", values, role)
+            self.assertNotIn("acceptanceRole", values, role)
+            self.assertEqual(values["model"], model, role)
+            self.assertEqual(values["thinking"], thinking, role)
+            self.assertEqual(values["prompt_mode"], "replace", role)
+            self.assertEqual(values["run_in_background"], "true", role)
+            self.assertEqual(values["locked"], "[model, thinking]", role)
+
+            tools = {tool.strip() for tool in values["tools"].split(",")}
+            if writes:
+                self.assertTrue({"bash", "edit", "write"} <= tools, role)
+            else:
+                self.assertTrue({"bash", "edit", "write"}.isdisjoint(tools), role)
+
+    def test_native_dispatch_and_waiting_match_current_tool_api(self) -> None:
+        policy = (PI / "AGENTS.md").read_text(encoding="utf-8")
+        for marker in (
+            'subagent_type: "explorer"',
+            'run_in_background: true',
+            'get_subagent_result({ agent_id: "<id>", wait: true })',
+            "ask_parent",
+            "notify_parent",
+            "steer_subagent",
+            "ofk.worker-result.v2",
+        ):
+            self.assertIn(marker, policy)
+        self.assertNotIn("subagent_wait", policy)
+        self.assertNotIn("/run-chain", policy)
+
+    def test_review_routes_keep_root_schemas_canonical(self) -> None:
         overlay = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (ROOT / ".pi").rglob("*")
+            for path in sorted(PI.rglob("*"))
+            if path.is_file()
+        )
+        self.assertIn("simple-code-reviewer", overlay)
+        self.assertIn("code-reviewer", overlay)
+        self.assertIn("premortem", overlay)
+        self.assertIn("run_pi_worker.py", overlay)
+        self.assertIn("check_review_usage.py", overlay)
+        self.assertIn("native subagent completion", overlay.lower())
+        self.assertNotIn("native chain success", overlay.lower())
+
+        schema = ROOT / "skills/code-reviewer/references/review-lane-result.v1.schema.json"
+        worker_validator = ROOT / "skills/writing-plans/scripts/validate_worker_result.py"
+        self.assertTrue(schema.is_file())
+        self.assertTrue(worker_validator.is_file())
+
+    def test_overlay_is_portable_and_documents_the_migration(self) -> None:
+        overlay = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted(PI.rglob("*"))
             if path.is_file()
         )
         self.assertNotIn("/Users/", overlay)
         self.assertNotIn("/home/", overlay)
-        self.assertNotIn("api_key =", overlay.lower())
-        self.assertNotIn("access_token =", overlay.lower())
+        self.assertNotIn("api_key", overlay.lower())
+        self.assertNotIn("access_token", overlay.lower())
+        self.assertIn("@gotgenes/pi-subagents", overlay)
+        self.assertIn("does not load `.pi/chains`", overlay)
+        self.assertIn(".pi/subagents.json", overlay)
 
-    def test_custom_roles_disable_native_acceptance_with_reasons(self) -> None:
-        for role in CUSTOM_ROLES:
-            frontmatter = (ROOT / ".pi" / "agents" / f"{role}.md").read_text(
-                encoding="utf-8"
-            ).split("---", 2)[1]
-            self.assertRegex(frontmatter, r"(?m)^acceptance:\s*\{.*level:\s*none")
-            self.assertRegex(frontmatter, r"(?m)^acceptance:\s*\{.*reason:\s*\"[^\"]+\"")
-
-    def test_saved_chains_use_native_roles_and_expected_lanes(self) -> None:
-        fast = self._load_chain("fast-code-review.chain.json")
-        fast_step = fast["chain"][0]
-        self.assertEqual(fast_step["agent"], "simple-code-reviewer")
-        self.assertEqual(fast_step["as"], "sol")
-        self.assertEqual(fast_step["model"], "openai-codex/gpt-5.6-sol:low")
-        self.assertIn("mode simple", fast_step["task"])
-
-        guarded = self._load_chain("guarded-code-review.chain.json")
-        self.assertEqual(guarded["name"], "guarded-code-review")
-        self.assertEqual(len(guarded["chain"]), 1)
-        guarded_step = guarded["chain"][0]
-        self.assertEqual(guarded_step["as"], "sol")
-        self.assertEqual(guarded_step["model"], "openai-codex/gpt-5.6-sol:high")
-        self.assertIn("mode ordinary", guarded_step["task"])
-
-        strict = self._load_chain("strict-code-review.chain.json")
-        strict_step = strict["chain"][0]
-        self.assertEqual(strict_step["as"], "sol")
-        self.assertEqual(strict_step["agent"], "code-reviewer")
-        self.assertEqual(strict_step["model"], "openai-codex/gpt-5.6-sol:high")
-        self.assertIn("mode strong", strict_step["task"])
-
-        premortem = self._load_chain("strict-premortem.chain.json")
-        premortem_step = premortem["chain"][0]
-        self.assertEqual(premortem_step["as"], "sol")
-        self.assertEqual(premortem_step["agent"], "premortem")
-        self.assertEqual(premortem_step["model"], "openai-codex/gpt-5.6-sol:high")
-        self.assertIn("mode premortem", premortem_step["task"])
-
-        native_steps = (fast_step, guarded_step, strict_step, premortem_step)
-        for step in native_steps:
-            self.assertEqual(
-                step["outputSchema"],
-                "../../skills/code-reviewer/references/review-lane-result.v1.schema.json",
-            )
-            self.assertTrue(
-                (ROOT / ".pi" / "chains" / step["outputSchema"]).resolve().is_file()
-            )
-            self.assertNotIn("/Users/", step["outputSchema"])
-            self.assertNotIn("opencode-go/", step["model"])
-            self.assertNotIn("deepseek/", step["model"])
-
-    def test_overlay_documents_simplified_modes_and_v2_result(self) -> None:
-        overlay = "\n".join(
-            path.read_text(encoding="utf-8")
-            for path in sorted((ROOT / ".pi").rglob("*"))
-            if path.is_file()
-        )
-        self.assertIn("fast", overlay)
-        self.assertIn("guarded", overlay)
-        self.assertIn("strict", overlay)
-        self.assertIn("ofk.worker-result.v2", overlay)
-        self.assertIn("stage-start context bundle", overlay)
-        self.assertIn("dependent calls, writes, and checks", overlay)
-        self.assertNotIn("ofk.worker-result.v1", overlay)
-        self.assertIn("run_pi_worker.py", overlay)
-        self.assertIn("check_review_usage.py", overlay)
-        self.assertIn("native chain success is transport only", overlay.lower())
-        self.assertNotIn("mandatory paired", overlay.lower())
-        self.assertNotIn("review for every", overlay.lower())
-        self.assertIn("skills/writing-plans/scripts", overlay)
-
-        writing = (ROOT / ".pi" / "skills" / "writing-plans" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        handoff = (ROOT / ".pi" / "skills" / "handoff" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("flow_stage.py finish", writing)
-        self.assertIn("canonical actual inventory", handoff)
-
-    def test_standard_explorer_is_the_default_discovery_role(self) -> None:
-        policy = (ROOT / ".pi" / "AGENTS.md").read_text(encoding="utf-8")
-        normalized_policy = " ".join(policy.split())
-        explorer = (ROOT / ".pi" / "agents" / "explorer.md").read_text(
-            encoding="utf-8"
-        )
-
-        self.assertIn('agent: "explorer"', policy)
-        self.assertIn("Never select `deepseek-explorer` automatically", policy)
-        self.assertIn("Every nontrivial repository-dependent task", policy)
-        self.assertIn("Sol autonomously chooses", policy)
-        self.assertIn("Trust cited routine facts", policy)
-        self.assertIn("do not repeat delegated searches", normalized_policy)
-        self.assertIn("name: explorer", explorer)
-        self.assertIn("model: openai-codex/gpt-5.6-luna", explorer)
-        self.assertIn("default Pi role", explorer)
-        self.assertFalse((ROOT / ".pi" / "agents" / "deepseek-explorer.md").exists())
+    def test_top_level_docs_name_the_current_pi_layout(self) -> None:
+        for relative in ("README.md", "README.ru.md"):
+            document = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn(".pi/subagents.json", document, relative)
+            self.assertNotIn("`.pi/chains/`", document, relative)
 
     def test_bilingual_docs_keep_detailed_flow_diagrams(self) -> None:
         for relative in (
@@ -231,14 +187,6 @@ class PiOverlayTests(unittest.TestCase):
                 "strict",
             ):
                 self.assertIn(marker, document, f"{relative}: {marker}")
-
-    @staticmethod
-    def _load_chain(name: str) -> dict:
-        path = ROOT / ".pi" / "chains" / name
-        value = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(value, dict):
-            raise AssertionError(f"{name} must contain an object")
-        return value
 
 
 if __name__ == "__main__":

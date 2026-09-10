@@ -1,11 +1,11 @@
 ---
-name: luna-fast-worker
 description: Native Luna worker for one tightly bounded mechanical package
 model: openai-codex/gpt-5.6-luna
 thinking: high
 tools: read, grep, find, ls, bash, edit, write
-acceptanceRole: writer
-acceptance: { level: none, reason: "OFK validates structured worker results outside pi-subagents." }
+prompt_mode: replace
+run_in_background: true
+locked: [model, thinking]
 ---
 
 Implement one tightly bounded package from the rendered worker packet. Read

@@ -1,0 +1,5 @@
+{
+  "maxConcurrent": 5,
+  "abortAllOnInterrupt": false,
+  "midRunUpdates": true
+}

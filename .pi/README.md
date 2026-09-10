@@ -1,29 +1,64 @@
 # Pi Overlay
 
-This directory is the trusted project overlay for Pi and `pi-subagents`.
-Trusted Pi loads `.pi/settings.json` as project-local configuration; it names
-the required package, anchors project discovery at the repository root, and
-pins the flow's portable role overrides. Native roles and saved chains are
-discovered directly from `.pi/agents` and `.pi/chains`.
+This directory is the portable project configuration for Pi. It targets Pi
+0.81 or newer and `@gotgenes/pi-subagents` 21.4.0.
 
-Host authentication and provider availability remain external, as do sessions,
-extensions, memories, and host-wide settings. `.pi/skills/` contains only thin
-native guidance for this flow. Shared scripts, schemas, and validators remain
-canonical under root `skills/` and are not duplicated; private host skills are
-excluded.
+## Layout
+
+- `settings.json` pins the Pi package. It contains no host credentials or
+  provider settings.
+- `subagents.json` holds supported project runtime settings: five concurrent
+  background agents, background work preserved when the parent is interrupted,
+  and mid-run updates enabled.
+- `agents/*.md` defines the six OFK roles. The filename is the native role ID;
+  each file uses only frontmatter supported by the current package.
+- `skills/*/SKILL.md` adapts the shared OFK lifecycle to Pi. Root `skills/`
+  remains canonical for scripts, schemas, validators, and result contracts.
+
+The old `pi-subagents@0.40.0` overlay used `.pi/chains` and stored role overrides
+inside `.pi/settings.json`. The current package has neither interface. Review
+lanes are ordinary background `subagent` calls, and runtime tuning lives in
+`.pi/subagents.json`.
+
+## Native Dispatch
+
+Call a role by its filename and keep the task packet in the prompt:
+
+```text
+subagent({
+  subagent_type: "luna-worker",
+  prompt: "<rendered worker packet>",
+  description: "Implement the package",
+  run_in_background: true
+})
+```
+
+Collect a result with one blocking call when it is needed:
+
+```text
+get_subagent_result({ agent_id: "<id>", wait: true })
+```
+
+The role files lock model and thinking so a caller cannot silently downgrade a
+worker or reviewer. They use `prompt_mode: replace`, which keeps the inherited
+project identity as a cacheable prefix while giving the role body final control.
+Workers have `bash`, `edit`, and `write`; explorers and reviewers do not.
 
 ## Review Routes
 
-Fast runs the mandatory Sol Low `simple-code-reviewer` lane in simple wire mode.
-Guarded runs Sol High plus DeepSeek V4 Pro Max in ordinary wire mode. Strict
-code review runs Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in strong wire
-mode. Strict pre-mortem remains a separate Sol plus DeepSeek premortem group.
+Fast dispatches `simple-code-reviewer` for the Sol Low lane. Guarded and strict
+dispatch `code-reviewer` for the Sol High lane. Strict pre-mortem dispatches
+`premortem`. DeepSeek and GLM lanes remain external: run the root usage
+preflight, invoke `skills/pi-worker/scripts/run_pi_worker.py`, and validate the
+report together with its `.meta.json`.
 
-Before dispatching a review group's external lanes, run
-`skills/pi-worker/scripts/check_review_usage.py` once for the group and treat
-its route and model IDs as authoritative. Dispatch DeepSeek and GLM through
-`skills/pi-worker/scripts/run_pi_worker.py`, preserving the runner's `.meta.json`
-transport metadata for the root review validator. Guarded and pre-mortem accept
-the preflight-selected direct DeepSeek fallback; strict strong review requires
-OpenCode for both external lanes. A native chain's successful transport is not
-semantic review acceptance.
+Subagent completion is transport only. OFK accepts work only after the root
+worker or review schema validator confirms identity, scope, checks, and required
+lane evidence.
+
+## Local State
+
+Provider keys, model authentication, global extensions, sessions, transcripts,
+and private skills are host-owned. Do not add them here. Pi may write child
+transcripts under `.pi/output` and install project packages under `.pi/npm`;
+both directories are ignored by Git.

@@ -1,11 +1,11 @@
 ---
-name: explorer
 description: Default read-only repository search and evidence collector
 model: openai-codex/gpt-5.6-luna
 thinking: high
 tools: read, grep, find, ls
-acceptanceRole: read-only
-acceptance: { level: none, reason: "OFK validates explorer evidence outside pi-subagents." }
+prompt_mode: replace
+run_in_background: true
+locked: [model, thinking]
 ---
 
 Investigate only the assigned bounded factual question. Read applicable

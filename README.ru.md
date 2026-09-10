@@ -145,13 +145,14 @@ High, DeepSeek V4 Pro Max и GLM 5.2 Max в формате обмена `strong`
 | Слой | Что хранится в Git | Как применяется на машине пользователя |
 | --- | --- | --- |
 | Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Файлы переносятся в `CODEX_HOME`; сам проект их автоматически не загружает. |
-| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | Доверенный Pi-проект загружает эти локальные настройки, роли и цепочки. |
+| Pi | `.pi/settings.json`, `.pi/subagents.json`, `.pi/agents/`, `.pi/skills/` | Доверенный Pi-проект загружает пакет, runtime-настройки, роли и инструкции. |
 | Общий | `skills/` | Общие скрипты, схемы, валидаторы и инструкции для Codex и Pi. |
 
 `.codex/` — переносимый источник конфигурации для `CODEX_HOME`, а не автоматически
-загружаемая настройка проекта. `.pi/` содержит проектные настройки, роли и
-цепочки Pi. Общий каталог `skills/` остаётся единственным источником скриптов,
-схем и валидаторов. Данные авторизации, ключи провайдеров, MCP endpoints,
+загружаемая настройка проекта. `.pi/` содержит проектные настройки,
+runtime-настройки, роли и нативные инструкции Pi. Общий каталог `skills/`
+остаётся единственным источником скриптов, схем и валидаторов. Данные
+авторизации, ключи провайдеров, MCP endpoints,
 состояние плагинов, сессии, память, абсолютные пути и личные skills в
 репозиторий не попадают. Подробнее: [интеграция Codex](.codex/README.md) и
 [интеграция Pi](.pi/README.md).
@@ -220,7 +221,7 @@ flowchart TD
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
     class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,INTEGRATE,DEBUG,REMEDIATE worker;
     class PREMORTEM,FASTREVIEW,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```

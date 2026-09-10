@@ -135,13 +135,13 @@ accepted output untouched.
 | Layer | What is tracked in Git | How it is used on the host |
 | --- | --- | --- |
 | Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Merge these files into `CODEX_HOME`; the project does not load them automatically. |
-| Pi | `.pi/settings.json`, `.pi/agents/`, `.pi/chains/`, `.pi/skills/` | A trusted Pi project loads these local settings, roles, and chains. |
+| Pi | `.pi/settings.json`, `.pi/subagents.json`, `.pi/agents/`, `.pi/skills/` | A trusted Pi project loads the package, runtime tuning, roles, and guidance. |
 | Shared | `skills/` | Shared scripts, schemas, validators, and guidance for Codex and Pi. |
 
 `.codex/` is portable source material for `CODEX_HOME`, not project-local
-auto-loading configuration. `.pi/` contains project settings, roles, and Pi
-chains. The shared `skills/` directory remains the only source for scripts,
-schemas, and validators. Authentication data, provider keys, MCP endpoints,
+auto-loading configuration. `.pi/` contains project settings, runtime tuning,
+roles, and native guidance. The shared `skills/` directory remains the only
+source for scripts, schemas, and validators. Authentication data, provider keys, MCP endpoints,
 plugin state, sessions, memories, absolute paths, and private skills are not
 stored in the repository. See [Codex integration](.codex/README.md) and
 [Pi integration](.pi/README.md).
@@ -210,8 +210,8 @@ flowchart TD
     classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
     class PLAN,TASK,START,RESULT,FINISH artifact;
     class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,CHECKS,INTEGRATE,DEBUG,REMEDIATE worker;
-    class PREMORTEM,GUARDED,STRICT,GROUP review;
+    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,INTEGRATE,DEBUG,REMEDIATE worker;
+    class PREMORTEM,FASTREVIEW,GUARDED,STRICT,GROUP review;
     class STOP stop;
 ```
 
