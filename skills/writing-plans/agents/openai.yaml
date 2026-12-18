@@ -1,4 +1,0 @@
-interface:
-  display_name: "Writing Plans"
-  short_description: "Compact or wave-based scoped implementation plans"
-  default_prompt: "Use $writing-plans to classify work, use one complete task.json for exact bounded fast work or a plan for guarded/strict work, preserve explicit allowlists and proportional approval, and render packets only when the exact task contract matches."

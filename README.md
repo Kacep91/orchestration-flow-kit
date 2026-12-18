@@ -1,285 +1,251 @@
-<div align="center">
+**Русский** · [English](README.en.md)
 
-# Portable Orchestration Flow Kit
+![Orchestration Flow Kit — маршруты кода, тестов и ревью сходятся в один результат](docs/hero.svg)
 
-**A small toolkit for bounded development with verifiable evidence.**
+# Команда ИИ-агентов для Pi
 
-[Russian version](README.ru.md)
+<a id="orchestration-flow-kit"></a>
 
-</div>
+**Вы ставите задачу один раз. Одна модель пишет код, другая пишет тесты, третья проверяет результат.**
 
-This repository describes a reproducible way to handle development work:
-collect facts, choose the smallest task contract, change files, run authoritative
-checks, and review the result.
-It is a set of local rules and tools, not a hosted service or deployment
-system.
+Так на решение смотрят со стороны, а не только глазами автора. Модель выбирается с учётом квот, важные правки проходят независимое ревью. Если существующих тестов хватает, новые не нужны. Пропущенная проверка не считается пройденной.
 
-## Problems This Kit Solves
+[Как это работает](#как-это-работает) · [История ошибки](#что-если-модель-не-видит-скриншот) · [Примеры запросов](#примеры-запросов) · [Запуск](#запуск) · [Справочник](#справочник)
 
-An ordinary task quickly loses its shape: requirements stay in chat, a worker
-reads the same repository again, unrelated files are touched by accident, and
-there is no reliable distinction between a passing check and a claim that the
-work is done. This kit makes ownership boundaries and evidence explicit:
+**21 роль** · **6 процедур** · **5 локальных расширений** · **19 npm-пакетов**
 
-| Pain point | What the kit does | Why it matters |
-| --- | --- | --- |
-| Task context is split between a plan, chat, and several requirement copies. | Guarded and strict work uses a human-readable `plan.md`; exact bounded fast work can use one complete `.tasks/<slug>/task.json`. | The task has one machine-readable contract describing its owner, permitted files, and checks. No second approved copy is needed. |
-| Repository searches are repeated, consume the main model's context, and leave no citations. | The Luna `explorer` performs a bounded evidence pass in advance. | Sol receives paths, line numbers, short excerpts, known facts, and gaps. Only disputed or critical places are reread. |
-| Each worker receives context assembled manually and differently. | `flow_stage.py start` validates the task, captures its starting state, and prepares the worker packet. | Every worker gets the same boundaries and starting point; preparation does not depend on chat memory. |
-| After the work, it is hard to tell which files really changed or whether someone else's work was touched. | The flow keeps a write allowlist, a baseline snapshot, and a computed change inventory. | The inventory computed from the starting state is authoritative. Writes outside the allowed scope and path or symlink escapes block acceptance; unrelated new paths remain visible as warnings. |
-| A worker can say that checks passed even when a command failed. | `flow_stage.py finish` executes the declared commands and records exit-code evidence. | A failed or timed-out check leaves finish telemetry and cannot publish an accepted result. |
-| A small change gets stuck in a heavy review, while a risky change gets no extra scrutiny. | The `fast`, `guarded`, and `strict` modes. | Ordinary work takes the short path; extra review is selected by risk or by the owner's explicit request. |
-| A retry forgets why the previous attempt failed and starts the investigation over. | Sol records the failure fingerprint, hypothesis, evidence, and reset reason. | The same package owner receives only new failure information, not a newly invented task. |
-| A reviewer has to reconstruct the task from chat and the whole repository. | A structured handoff packet contains the contract, accepted result, exact diff, and check results. | Review covers one concrete task revision instead of guesses about the author's intent. |
-| Dynamic data at the beginning of every request prevents prompt-cache reuse. | Stable policy, schemas, and result formats come before task, diff, and evidence data. | The same prefix can be reused more often and reduce repeated-call cost. This is cache-prefix hygiene, an optimization rather than proof of correctness. |
-| Computer-specific settings get mixed with the portable project content. | `.codex/`, `.pi/`, and the shared `skills/` directory are separate. | Git contains portable roles and policy, not secrets, sessions, absolute paths, or a user's private extensions. |
+## Как это работает
 
-## The Fast Path: `fast`
+1. **Разобраться.** Главный Pi уточняет цель и ограничения. Если нужны факты, исследователь находит их в коде и источниках.
+2. **Спланировать.** Для содержательной работы готовят план, а отдельная роль проверяет, можно ли по нему выполнить задачу и принять результат.
+3. **Изменить и проверить.** Исполнитель пишет код. Реальный сценарий проверяют до итоговых тестов, при необходимости их дополняет отдельный `test-worker`.
+4. **Посмотреть со стороны.** Независимые ревьюеры проверяют конкретную версию изменений. Главный сводит замечания и сообщает, что сделано, что проверено и что осталось открытым.
 
-`fast` is the default mode for ordinary bounded changes. It needs only one
-complete `task.json`, with no `plan.md` or approval artifact. After the worker
-and authoritative finish checks, it runs the mandatory Sol Low review through `simple-code-reviewer` in
-wire mode `simple` (the result-exchange format for that lane). The complete path
-is:
+Для вопроса без изменений или простой правки формулировки полный маршрут не нужен. Режим **Fast** включается только по прямому указанию владельца и не расширяет разрешения. Подробные условия описаны в [правилах](AGENTS.md), [планировании](skills/writing-plans/SKILL.md) и [порядке ревью](skills/handoff/SKILL.md).
 
-1. Create one `.tasks/<slug>/task.json` with `task_id`, `revision`, the goal,
-   package, write allowlist, and check commands. `flow_mode` is optional;
-   omitting it selects `fast`.
-2. Run `flow_stage.py start`. It validates the task and package, captures the
-   starting file state, prepares the worker instructions, and returns one JSON
-   context bundle.
-3. After that bundle, batch only the remaining known-independent read-only
-   operations. Dependent operations, writes, and checks remain sequential.
-4. The worker changes only allowed files and returns one `ofk.worker-result.v2`
-   result. It may report a declared check as `not_run`.
-5. Run `flow_stage.py finish`. It verifies the start contract digest, reruns
-   every declared command from the repository root, and only after success
-   builds the exact diff, computes the actual changed-file inventory, and
-   validates the structured result.
-6. Once the implementation result is accepted, `fast-code-review` runs. When a
-   check fails, Sol records one hypothesis and gives the same package owner only
-   the new failure information.
+<a id="история-scout"></a>
 
-In `guarded`, a human `plan.md` and already-given approval are recorded before implementation, and
-the Sol High and DeepSeek V4 Pro Max group runs in wire mode `ordinary` after
-the checks. `strict` is enabled only by a direct user request: code review uses
-Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in wire mode `strong`, while
-strict pre-mortem remains a separate Sol and DeepSeek group. If an external
-reviewer is unavailable or returns incomplete evidence, the status is
-`incomplete`, not `accepted`.
+## Что, если модель не видит скриншот?
 
-## Who Does What
+На независимом ревью нашли ошибку в `scout`, который выбирает модель для поиска. Запрос начинался с текста, а инструмент мог вернуть картинку. Но `scout` оставался на прежней модели, даже если она понимала только текст. А ещё он мог не заметить новую паузу провайдера.
 
-- **Sol** chooses the route, orders the work, and decides which questions go to
-  the explorer. Sol resolves conflicts, checks the integrated state, and owns
-  the record of repeated failures. Only Sol may change task boundaries.
-- **The Luna `explorer`** reads the repository and collects facts for nontrivial
-  tasks. When the exact evidence is already known, it does not search again.
-  `deepseek-explorer` is not automatic and is used only when explicitly
-  requested by the user.
-- **`luna-worker`** owns one bounded package of changes. It reads the necessary
-  context, changes only allowed files, may run focused checks, and returns a
-  structured result. `finish` supplies authoritative check evidence. It cannot
-  delegate further or change the task contract.
-- **A reviewer** receives a prepared packet, is read-only, and returns concrete
-  findings. A finding produces `needs_changes`; a reviewer or provider failure
-  produces `incomplete`.
+После исправления добавили три сценария в [тесты маршрутизатора](skills/handoff/scripts/test_quota_router.mjs):
 
-## Main Artifacts
+- **Инструмент вернул картинку.** Продолжение уходит модели, которая умеет работать с изображениями
+- **Провайдер на паузе.** Следующий запрос уходит на доступный резерв и не дёргает приостановленного провайдера
+- **У новой модели закончилась квота.** Ошибку записывают для неё, а если подходящего резерва нет, работа останавливается
 
-- `.tasks/<slug>/plan.md` is required for guarded and strict work; it explains
-  the goal, assumptions, scope, criteria, and checks. Exact bounded fast work
-  can use only its complete task contract.
-- `.tasks/<slug>/task.json` is for tools: it is the only task contract, with
-  identity, revision, allowed files, checks, and `flow_mode`.
-- A **baseline** is the state of the allowed files before work begins. The
-  exact diff and real changed-file list are computed from it.
-- A **worker packet** is the instructions for one worker: owner, boundaries,
-  steps, source facts, and checks. A retry adds only the latest failure details;
-  it does not replace the packet.
-- `ofk.worker-result.v2` is the worker result format. Its claimed
-  `actual_changed_files` field cannot replace the inventory computed from the
-  baseline.
-- A **reviewer packet** contains the current task revision, the complete diff
-  within its boundaries, check results, relevant contracts, browser evidence or
-  `NOT APPLICABLE`, and remaining risks.
+Теперь [маршрутизатор](extensions/fast-explorer-router.ts) проверяет входные данные и паузы перед следующим запросом. Тесты работают на подставных ответах, так что доступность реальных подписок они не подтверждают.
 
-## Boundary Guarantees And Recovery
+## Примеры запросов
 
-Acceptance is blocked by identity mismatches, a start/finish contract digest
-mismatch, path or symlink escapes beyond
-the permitted boundaries, writes outside the allowlist, a false `passed`
-status, failed or timed-out declared checks, or an unapproved destructive operation, data-loss risk, or security
-violation. Unrelated new paths and HEAD movement are advisory telemetry. If a worker only gets its claimed file list wrong, the
-flow emits a warning but keeps the baseline-computed inventory as the source of
-truth.
+> Найди причину ошибки в сохранении формы, исправь её и проверь пользовательский сценарий. Сохрани текущий контракт и отдельно сообщи, что осталось непроверенным.
 
-After context compaction, a restart, or an interrupted continuation, reread the
-current plan and task/result state before the next write. Then reconcile Git
-status, the diff, the NUL-delimited changed-file inventory, and the active
-package. This is a one-time resume check, not a continuously running
-reconciliation service.
+> Изучи маршрутизацию запросов: где выбирается модель, как учитывается квота и что происходит, если резерв недоступен? Пока ничего не меняй.
 
-An owner override may explicitly waive a local review step, but the record must
-say `SKIPPED_BY_OWNER` or `OWNER_OVERRIDE`, never `PASS`. It does not waive
-system limits, actual tool state, or consent required for a dangerous operation.
+> Подготовь план изменения API, проверь его независимо и покажи границы задачи. Не устанавливай зависимости и не публикуй изменения.
 
-The normalized task contract is hashed at `start` and the same digest is
-required at `finish`. Repository-root validation prefers the contract's
-worktree and falls back to the invocation directory only when no Git root is
-available. A Pi timeout terminates its whole process group and leaves prior
-accepted output untouched.
+Разрешения и критерии можно уточнять прямо в запросе. Для установки зависимостей, публикации и других перечисленных в [правилах](AGENTS.md) действий нужно явное согласие.
 
-## Config Topology
+## Запуск
 
-| Layer | What is tracked in Git | How it is used on the host |
-| --- | --- | --- |
-| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/agents/*.toml` | Merge these files into `CODEX_HOME`; the project does not load them automatically. |
-| Pi | `.pi/settings.json`, `.pi/subagents.json`, `.pi/agents/`, `.pi/skills/` | A trusted Pi project loads the package, runtime tuning, roles, and guidance. |
-| Shared | `skills/` | Shared scripts, schemas, validators, and guidance for Codex and Pi. |
+Это переносимая конфигурация Pi, а не готовая установка. Состав описан в [manifest.json](manifest.json), настройки лежат в [settings.json](settings.json), правила и полномочия в [AGENTS.md](AGENTS.md). Доступ к моделям и внешним инструментам зависит от вашего окружения.
 
-`.codex/` is portable source material for `CODEX_HOME`, not project-local
-auto-loading configuration. `.pi/` contains project settings, runtime tuning,
-roles, and native guidance. The shared `skills/` directory remains the only
-source for scripts, schemas, and validators. Authentication data, provider keys, MCP endpoints,
-plugin state, sessions, memories, absolute paths, and private skills are not
-stored in the repository. See [Codex integration](.codex/README.md) and
-[Pi integration](.pi/README.md).
+Ориентир комплекта: **Pi 1.10.0**, Node.js **не ниже 22.19.0** и Python 3 для скриптов и проверок. Сначала изучите [безопасный запуск](#безопасный-запуск-в-отдельном-каталоге): он создаёт отдельную копию и не трогает существующую конфигурацию. Пакеты ставятся только после отдельного разрешения, а загрузку и доступ к моделям нужно проверить отдельно.
 
-## Overall Flow
+## Справочник
 
-```mermaid
-flowchart TD
-    REQUEST["Request"] --> KIND{"Lookup or change?"}
-    KIND -->|Lookup| ATOMIC{"One exact source?"}
-    ATOMIC -->|Yes| ANSWER["Answer without changes"]
-    ATOMIC -->|No| LOOKUP_EXPLORER["explorer\npaths, lines, excerpts"]
-    LOOKUP_EXPLORER --> SYNTH["Sol composes the answer\nand checks only critical points"]
-    SYNTH --> ANSWER
-    KIND -->|Change or failure| DISCOVERY{"Nontrivial task?"}
-    DISCOVERY -->|Yes: default prepass| CHANGE_EXPLORER["explorer\nbounded evidence packet"]
-    CHANGE_EXPLORER --> PLAN{"Plan required?"}
-    DISCOVERY -->|No: fast-safe| PLAN
-    PLAN -->|Yes: guarded/strict| HUMANPLAN["Human plan\n.tasks/<slug>/plan.md"]
-    PLAN -->|No: exact fast| TASK["One task JSON\n.tasks/<slug>/task.json"]
-    HUMANPLAN --> PRECHECK{"Strict pre-mortem\nselected?"}
-    PRECHECK -->|No| TASK
-    PRECHECK -->|Yes| PREMORTEM["strict-premortem\nSol + DeepSeek"]
-    PREMORTEM --> PREVERDICT{"Pre-mortem verdict"}
-    PREVERDICT -->|BLOCK| STOP["Stop and resolve the blocker"]
-    PREVERDICT -->|REVISE| PLAN
-    PREVERDICT -->|PASS| TASK
+Здесь собраны подробности конфигурации, команды и условия проверок. Раскройте нужный раздел.
 
-    TASK --> MODE{"flow_mode"}
-    MODE -->|fast| START["flow_stage start\ncontext + baseline + packet"]
-    MODE -->|guarded| APPROVAL["Approval required"]
-    MODE -->|strict| APPROVAL
-    APPROVAL -->|Pending| WAIT["Wait for recorded approval"]
-    APPROVAL -->|APPROVED| START
-    WAIT --> APPROVAL
+<details>
+<summary><strong>Безопасный запуск и локальные проверки</strong></summary>
 
-    START --> BATCH["Batch independent\nread-only operations"]
-    BATCH --> DISPATCH["Dispatch luna-worker"]
-    DISPATCH --> WORKER["Bounded package\nallowlist only"]
-    WORKER --> RESULT["Worker result\nofk.worker-result.v2"]
-    RESULT --> FINISH["flow_stage finish\ndigest + checks + diff + inventory + validation"]
-    FINISH -->|Failure| DEBUG["One hypothesis\nretry with new data"]
-    DEBUG --> WORKER
-    FINISH -->|Success| INTEGRATE["Integration"]
+## Безопасный запуск в отдельном каталоге
 
-    INTEGRATE --> REVIEW{"Review required?"}
-    REVIEW -->|fast: Sol Low| FASTREVIEW["fast-code-review\nSol Low simple"]
-    REVIEW -->|guarded: Sol + DeepSeek| GUARDED["guarded-code-review\nordinary"]
-    REVIEW -->|strict: Sol + DeepSeek + GLM| STRICT["strict-code-review\nstrong"]
-    FASTREVIEW --> GROUP
-    GUARDED --> GROUP["Group validator"]
-    STRICT --> GROUP
-    GROUP -->|accepted| DONE
-    GROUP -->|needs_changes| DISPOSITION{"Does the fix stay\nwithin approved scope?"}
-    DISPOSITION -->|Yes| REMEDIATE["Fix and recheck"]
-    DISPOSITION -->|No / owner override| DONE
-    GROUP -->|incomplete| STRICTGATE{"Explicit strict --gate?"}
-    STRICTGATE -->|Yes| STOP
-    STRICTGATE -->|No: warning| DONE
-    REMEDIATE --> INTEGRATE
+Ориентир для этой конфигурации: Pi **1.10.0**. Pi нужен Node.js не ниже 22.19.0. На Node также запускаются `.mjs`-проверки, а на Python 3 скрипты ревью и Python-проверки. Пакетов из `settings.json` в репозитории нет.
 
-    classDef artifact fill:#e8eef7,stroke:#41658a,color:#16202a;
-    classDef control fill:#f4ead7,stroke:#9b6b22,color:#16202a;
-    classDef worker fill:#e4f1e8,stroke:#39734a,color:#16202a;
-    classDef review fill:#f4e5e5,stroke:#914348,color:#16202a;
-    classDef stop fill:#f7dddd,stroke:#a13e3e,color:#16202a;
-    class PLAN,TASK,START,RESULT,FINISH artifact;
-    class KIND,ATOMIC,DISCOVERY,PRECHECK,PREVERDICT,MODE,APPROVAL,REVIEW,DISPOSITION,STRICTGATE control;
-    class LOOKUP_EXPLORER,CHANGE_EXPLORER,BATCH,DISPATCH,WORKER,INTEGRATE,DEBUG,REMEDIATE worker;
-    class PREMORTEM,FASTREVIEW,GUARDED,STRICT,GROUP review;
-    class STOP stop;
+Не экспериментируйте в рабочем каталоге настроек Pi и не копируйте в новый каталог чужие авторизации, сессии или разрешения. Сам репозиторий тоже не используйте как каталог для личного состояния. Из корня проверенного репозитория выберите **новый несуществующий** абсолютный путь `PI_AGENT_DIR` в приватном месте и подготовьте только перечисленные файлы:
+
+```sh
+PI_AGENT_DIR="$HOME/pi-agent-copy"
+umask 077
+mkdir -m 700 "$PI_AGENT_DIR" &&
+  cp -R .gitignore AGENTS.md AGENTS.en.md LICENSE README.md README.en.md manifest.json settings.json subagents.json agents docs extensions skills tests "$PI_AGENT_DIR/"
 ```
 
-## Commands
+Если создание каталога или копирование завершилось ошибкой, не используйте этот путь: выберите другой новый путь и повторите подготовку. Перед использованием проверьте содержимое копии. Команда копирует только перечисленные файлы, не повторяйте её поверх существующего каталога. Права доступа, доверие к проекту, авторизацию, установку пакетов и внешние вызовы владелец настраивает отдельно, сама копия файлов их не переносит. Для работы нужны совместимый Pi, доступные провайдеры и пакеты из [settings.json](settings.json). Изучите настройки и источники пакетов, а после отдельного разрешения установите пакеты средствами Pi именно в новом каталоге. Обычный запуск Pi может попытаться поставить недостающие пакеты через сеть, команда справки ниже этого не делает. Локальное расширение `pi-web-fetch-only` импортирует код из `rpiv-web-tools`, установленного в том же каталоге. Не копируйте каталог `npm` из живого Pi. После разрешения владельца проверьте загрузку в изолированной среде.
 
-Run commands from the repository root. For the normal flow:
+Для просмотра справки установленного Pi без загрузки расширений, skills и проектного контекста можно из нейтрального рабочего каталога выполнить:
 
-```bash
-python3 -B skills/writing-plans/scripts/flow_stage.py start \
-  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
-  --baseline .tasks/<slug>/baseline.json \
-  --packet .tasks/<slug>/worker.P1.md \
-  --telemetry .tasks/<slug>/stage.jsonl
-
-python3 -B skills/writing-plans/scripts/flow_stage.py finish \
-  --contract .tasks/<slug>/task.json --package-id P1 --stage implement \
-  --baseline .tasks/<slug>/baseline.json \
-  --diff .tasks/<slug>/current.diff \
-  --actual-files0 .tasks/<slug>/actual-files0 \
-  --result result.json --telemetry .tasks/<slug>/stage.jsonl \
-  --emit .tasks/<slug>/accepted.json
+```sh
+pi --agent-dir "$PI_AGENT_DIR" --offline --no-session --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files --no-approve --help
 ```
 
-After `flow_stage.py finish` succeeds, build the handoff with one structured command:
+Команда не загружает ресурсы этого комплекта и не проверяет работу конфигурации или моделей. `--agent-dir` выбирает отдельный каталог для настроек и состояния, `--no-session` не сохраняет сессию, `--offline` отключает автоматическую сетевую активность. Если справка вывелась без ошибки, это ещё не значит, что весь процесс работает.
 
-```bash
-python3 skills/handoff/scripts/update_review_packet.py \
-  --packet .tasks/<slug>/reviewer.task.md --structured \
-  --contract .tasks/<slug>/task.json \
-  --worker-result .tasks/<slug>/accepted.json \
-  --diff .tasks/<slug>/current.diff
+Когда зависимости уже подготовлены отдельно и запуск расширений разрешён, запустите в нейтральном рабочем каталоге:
+
+```sh
+pi --agent-dir "$PI_AGENT_DIR" --offline --no-session --no-approve
 ```
 
-`flow_stage.py finish` runs the declared checks before producing the final diff,
-inventory, and accepted result. `render_worker_packet.py` and `validate_worker_result.py` are internal parts of
-`flow_stage.py`; the normal flow does not call them separately.
-`skills/handoff/scripts/no_git_diff.py` is used separately for explicitly
-declared UTF-8 files outside Git: it captures their baseline and publishes the
-exact diff and changed-file inventory. The
-handoff updater preserves document structure, fenced diffs, and unchanged
-sections, and replaces the file atomically.
+В автономном режиме отсутствующие пакеты пропускаются, поэтому проверьте сообщения загрузки: неполный запуск не подтверждает, что поток работает. `--offline` не заменяет согласие на любые последующие обращения к моделям или внешним сервисам, не разрешайте их автоматически.
 
-## Declared Checks
+### Локальные проверки
 
-For a quick documentation-oriented check from the repository root:
+Из корня репозитория можно проверить перечень файлов, структуру правил, обмен данными с тестовой заменой Claude CLI и маршрутизатор. Для маршрутизатора задайте `PI_INSTALL_ROOT`: абсолютный путь к **каталогу `node_modules` установленного Pi 1.10.0**, где лежит `@earendil-works/pi-ai`. Это не путь к agent dir, и ставить что-то в репозиторий для этого не нужно. Проверки создают временные файлы, сетевой вызов модели им не нужен.
 
-```bash
-python3 -B tests/test_pi_overlay.py
+```sh
 python3 -B tests/test_manifest.py
-git diff --check
+python3 -B skills/handoff/scripts/test_policy_structure.py
+python3 -B skills/claude-review/scripts/test_run_claude_review.py
+node --test skills/writing-plans/jev-advice.test.mjs
+PI_INSTALL_ROOT="$PI_INSTALL_ROOT" node --test skills/handoff/scripts/test_quota_router.mjs
 ```
 
-The full repository check set is:
+Результат каждой команды проверяйте отдельно. Эти проверки не подтверждают, что провайдеры доступны для реальных запросов, и не заменяют ревью. Дополнительный `skills/handoff/scripts/test_review_round.py` проверяет квитанции во временных репозиториях. Его тесты совместимости с внешним `session-metrics` без плагина и Node пропускаются. Для этих тестов используйте отдельный приватный `HOME`: если плагин есть, они ещё создают временную карточку в его task-storage.
 
-```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/writing-plans/scripts -p 'test_*.py' -v
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/handoff/scripts -p 'test_*.py' -v
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/code-reviewer/scripts -p 'test_*.py' -v
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s skills/pi-worker/scripts -p 'test_*.py' -v
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
-PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_manifest.py
-```
+</details>
 
-These checks cover deterministic scripts, policy structure, and the manifest.
-They do not prove that a browser check or a real external Pi model invocation
-was run separately. The kit intentionally contains no lease service, deployment
-recovery system, or bidirectional host-state synchronization.
+<details>
+<summary><strong>Этапы работы и состав</strong></summary>
 
-Detailed references: [orchestration flow](docs/ORCHESTRATION.en.md), [code
-review](docs/CODE_REVIEW.en.md), the [Russian decision record](docs/CODEX_FLOW_REVIEW_RU.md),
-and the [Russian README](README.ru.md).
+## Как проходит работа
+
+| Этап | Зачем, кто и результат | Когда не применяется |
+|---|---|---|
+| Задача и факты | Главный Pi уточняет цель и полномочия. При необходимости исследователь или читатель документации сообщает факты с источниками. | Для точечного известного факта отдельный исследователь не обязателен. |
+| Карточка и план | Для существенной работы главный ведёт приватную карточку и todo, `Plan` готовит план, `plan-reviewer` независимо проверяет черновик. На выходе проверенный план с маршрутом и условиями приёмки. | Ответ на вопрос без изменений файлов и однозначная правка формулировки идут коротким путём. Прямое решение владельца может снять план в пределах правил. |
+| Реализация | Назначенный исполнитель меняет только согласованную область, главный объединяет результат с остальной работой. | Нет изменений для реализации либо владелец прямо назначил главного автором. |
+| Проверка и тесты | Сначала проверяют реальный пользовательский сценарий, затем тестами итоговое поведение. Если существующих тестов недостаточно, их пишет `test-worker`. | Новые тесты не добавляют, когда имеющихся достаточно. Пропущенная проверка не считается пройденной. |
+| Мини-ревью и независимое ревью | После проверок мини-ревью даёт замечания, затем независимая группа проверяет конкретную версию изменений и сообщает результат. | Для ответа без изменений файлов и однозначной правки без изменения смысла ревью не требуется. Мини-ревью не заменяет независимую проверку. |
+| Приёмка | Главный проверяет результат и сообщает, что сделано, проверено, упало и осталось непроверенным. Если линия недоступна или нет доказательств, это не PASS. | Не объявлять работу готовой, пока не выполнены обязательные условия. |
+
+Точные условия, включая исключения и действия при препятствии, описаны в [writing-plans](skills/writing-plans/SKILL.md), [handoff](skills/handoff/SKILL.md) и [AGENTS.md](AGENTS.md). Режим **Fast** включается только прямым указанием владельца для текущего поручения: он сокращает процесс, но не даёт разрешений и не закрывает старые обязательства. Его исключения приведены в правилах.
+
+## Что находится в репозитории
+
+- [agents/](agents/) - профили ролей: назначение, модель, уровень мышления, инструменты и закреплённые поля
+- [skills/](skills/) - процедуры планирования, тестирования и ревью с вспомогательными файлами
+- [extensions/](extensions/) - локальные расширения; [settings.json](settings.json) - настройки и зафиксированные источники пакетов; [subagents.json](subagents.json) - лимит 20 одновременных субагентов и 120 минут хранения использованной сессии
+- `manifest.json` - перечень файлов. Если запись есть в нём или в настройках, это ещё не значит, что ресурс установлен и загрузился
+
+В репозитории нет учётных данных, сессий, персональных прав и `node_modules`. Настройки не дают доступа к моделям или подпискам. `openai-codex` - провайдер Pi, а не отдельный процесс Codex. BB, его плагины и внешняя линия Claude не входят в этот комплект и доступны только при отдельной настройке и полномочиях.
+
+</details>
+
+<details>
+<summary><strong>Роли и модели</strong></summary>
+
+## Роли и модели
+
+Таблица показывает `model` и `thinking` из профилей и не гарантирует фактический доступ или исполнение. Внешняя линия Claude - не профиль Pi. Назначение, заблокированные поля и разрешённые инструменты проверяйте в самих файлах.
+
+| Профиль | Назначение | Модель; уровень |
+|---|---|---|
+| [fast-explorer](agents/fast-explorer.md) | простой поиск фактов | `scout/fast-explorer`; low |
+| [explorer](agents/explorer.md) | конкретный вопрос по коду | `command-code/meta/muse-ember-1.1`; low |
+| [hard-explorer](agents/hard-explorer.md) | сложная цепочка или контракт | `openai-codex/gpt-6.1-terra`; low |
+| [docs-reader](agents/docs-reader.md) / [docs-updater](agents/docs-updater.md) | чтение / изменение документации | `command-code/z-ai/glm-5.3-flash`; high |
+| [Plan](agents/Plan.md) | черновик плана | `openai-codex/gpt-6.2-sol`; high |
+| [plan-reviewer](agents/plan-reviewer.md) | независимая проверка черновика | `opencode-go/glm-5.3`; max |
+| [plan-simplicity](agents/plan-simplicity.md) | совет по простоте плана | `openai-codex/gpt-6.3-astra`; medium |
+| [worker](agents/worker.md) / [pilot-worker](agents/pilot-worker.md) | реализация / только названный владельцем пилот | `command-code/z-ai/glm-5.3-flash`; low |
+| [super-worker](agents/super-worker.md) | сложная реализация | `openai-codex/gpt-6.2-sol`; high |
+| [astra-worker](agents/astra-worker.md) | явно назначенная реализация | `openai-codex/gpt-6.3-astra`; medium |
+| [test-worker](agents/test-worker.md) | тесты, фикстуры и тестовые хелперы | `command-code/deepseek/deepseek-v4.1-flash`; low |
+| [code-reviewer-prepass](agents/code-reviewer-prepass.md) | мини-ревью назначенного аспекта | `opencode-go/deepseek-v4.1-flash`; high |
+| [simplicity-review-prepass](agents/simplicity-review-prepass.md) | мини-ревью упрощения кода | `opencode-go/deepseek-v4.1-flash`; max |
+| [architecture-review-prepass](agents/architecture-review-prepass.md) | мини-ревью изменённого механизма | `openai-codex/gpt-6.3-astra`; medium |
+| [simple-code-reviewer](agents/simple-code-reviewer.md) / [code-reviewer](agents/code-reviewer.md) | независимая линия Light / резервная линия Medium | `openai-codex/gpt-6.2-sol`; medium |
+| [astra-reviewer](agents/astra-reviewer.md) | независимая линия Strong и предусмотренные замены | `openai-codex/gpt-6.3-astra`; medium |
+| [astra-resolver](agents/astra-resolver.md) | разбор реального препятствия, не ревью | `openai-codex/gpt-6.3-astra`; medium |
+| [general-purpose](agents/general-purpose.md) | общие многошаговые задания без дополнительных полномочий | `opencode-go/deepseek-v4.1-flash`; high |
+
+Модель главной сессии выбирается при старте, по умолчанию в настройках стоит `openai-codex/gpt-6.3-astra`. Общий `defaultThinkingLevel` равен high, но для Astra в `modelThinkingLevels` задан low, поэтому новая сессия с этой моделью при настройках по умолчанию начинает работу на low. Для координатора без профиля роутер предусматривает специальную цепочку резервов именно при Astra с уровнем low. Резервы и исключения проверяются перед назначением в [routes-and-reserves](skills/writing-plans/references/routes-and-reserves.md) и [fast-explorer-router.ts](extensions/fast-explorer-router.ts). Виртуальный scout следует `scoutLines`: Command Code Ember → OpenCode Go MiniMax → OpenAI Codex Terra. Другие резервы зависят от роли, подтверждённой ошибки квоты, доступной подписки, первой строки `Pi quota exclusions` и независимости физических моделей. Одинаковые модели через разных провайдеров независимыми не становятся. Роутер не даёт главному права авторства и не меняет без уведомления независимого ревьюера, назначенного для итоговой проверки. Не обещайте доступ или экономию только по настройкам.
+
+</details>
+
+<details>
+<summary><strong>Подписки и провайдеры</strong></summary>
+
+## Подписки и провайдеры
+
+Ниже указано, для чего в конфигурации предусмотрен каждый провайдер. Это не подтверждает наличие подписок или доступных квот. Конкретную модель, авторизацию и разрешение на использование владелец проверяет в своём окружении.
+
+| Провайдер | Для чего используется |
+|---|---|
+| `openai-codex` с OAuth | Astra, Sol, Terra и Luna: главный Pi, планирование, сложная реализация, независимое ревью и некоторые резервы. Настройка по умолчанию не выдаёт доступа. |
+| Command Code GOAT (`command-code`) | Ember для исследования, GLM 5.3 **Flash** для исполнителей и документации, DeepSeek для тестов. Это отдельный от OpenCode Go провайдер. |
+| OpenCode Go (`opencode-go`) | Полная `glm-5.3` для `plan-reviewer`, DeepSeek для мини-ревью и general-purpose, MiniMax для scout. `glm-5.3-flash` - это резерв Flash, а не полная GLM. Для полной GLM у `plan-reviewer` предусмотрен резерв Astra при соблюдении условий маршрута, а не Flash. |
+| Claude CLI | Отдельный установленный `claude` с существующим входом для внешнего ревью через Claude Opus 5.5 Medium. Его также можно явно назначить исполнителем по отдельной процедуре, но не ревьюером собственной работы. |
+
+Flash-цепочка для `worker` и `pilot-worker` при выполнении условий резервирования такая: Command Code GLM Flash → OpenCode Go GLM Flash → Codex Luna Medium. Для документации конечный резерв другой. Резерв не означает гарантированного доступа или переключения: ограничения квоты, независимость и конкретная роль проверяются по [маршрутам](skills/writing-plans/references/routes-and-reserves.md) и исходнику роутера.
+
+</details>
+
+<details>
+<summary><strong>Ревью и процедуры</strong></summary>
+
+## Ревью и процедуры
+
+В [handoff](skills/handoff/SKILL.md) описано, как обеспечить независимость ревьюеров и подготовить материалы для проверки. Для Light назначается `simple-code-reviewer`, для Medium внешний ревьюер Claude, для Strong `astra-reviewer` и внешний ревьюер Claude. Там же указано, когда допустимы замены и что делать при недоступности ревьюера. Черновик плана по умолчанию проверяет `plan-reviewer`, но итоговое независимое ревью это не заменяет. Перед итоговым ревью проводится предусмотренное мини-ревью, и вопрос о приёмке оно не решает.
+
+| Процедура | Для чего |
+|---|---|
+| [writing-plans](skills/writing-plans/SKILL.md) | карточка, план, назначения, тесты, параллельность и восстановление |
+| [handoff](skills/handoff/SKILL.md) | уровни, независимые линии, пакет, квитанции и сведение |
+| [code-reviewer](skills/code-reviewer/SKILL.md) | метод проверки точной ревизии и отчёт ревьюера |
+| [claude-review](skills/claude-review/SKILL.md) | внешнее ревью через установленный Claude CLI и доверенный runner |
+| [claude-worker](skills/claude-worker/SKILL.md) | внешний исполнитель только по прямому назначению владельца, не ревьюер |
+| [test-writer](skills/test-writer/SKILL.md) | проектирование и проверка тестов |
+
+
+`session-metrics` - внешний плагин BB для измерений и проверки совместимости, в этот комплект он не входит. Для записи квитанции `review_round.py record` он не нужен. Если плагин недоступен, измерение и проверка совместимости остаются непроверенными, а не пройденными.
+
+</details>
+
+<details>
+<summary><strong>Расширения и пакеты</strong></summary>
+
+## Расширения и пакеты
+
+Pi может обнаружить локальные расширения в `extensions/`, если их загрузка включена. Фактическая загрузка зависит от окружения:
+
+| Файл | Назначение |
+|---|---|
+| [fast-explorer-router.ts](extensions/fast-explorer-router.ts) | виртуальный scout и разрешённые резервы при квоте |
+| [curated-skills.ts](extensions/curated-skills.ts) | блокирует создание новых skill через `skill_manage` |
+| [prompt-context.ts](extensions/prompt-context.ts) | преобразует части системного контекста и описания skills |
+| [pi-web-fetch-only.ts](extensions/pi-web-fetch-only.ts) | регистрирует fetch и команду настройки из `rpiv-web-tools` |
+| [smoke-break.ts](extensions/smoke-break.ts) | ненавязчивая проверка того, как идёт долгий основной ход |
+
+[settings.json](settings.json) фиксирует следующие npm-источники. Это декларации, а не подтверждение установки или загрузки. У трёх отмеченных пакетов `extensions: []` отключает их собственные расширения, но сам по себе не запрещает другие типы ресурсов пакета. Причём `rpiv-web-tools` используется локальным `pi-web-fetch-only`, а `pi-codex-native-search` - отдельная декларация поиска.
+
+При изолированной проверке обнаружения через SDK среди skills были видны `diagram`, `plannotator` и `parse-document`, хотя расширение пакета Plannotator было отфильтровано. Это результат одной проверки, и работу расширения, модели или всех ресурсов в другой установке он не подтверждает.
+
+| Пакет и версия | Назначение |
+|---|---|
+| `@gotgenes/pi-subagents@26.0.2` | субагенты |
+| `@juicesharp/rpiv-ask-user-question@2.16.0` | структурированные вопросы владельцу |
+| `@juicesharp/rpiv-web-tools@2.16.0` | web-инструменты; расширения пакета отфильтрованы |
+| `@plannotator/pi-extension@0.29.30` | интерактивное ревью; расширения пакета отфильтрованы |
+| `@siva-sub/pi-docparser@3.3.0` | локальный разбор документов |
+| `codex-dollar-autcomplete@0.1.2` | ссылки на skills через `$` |
+| `pi-cc-header@1.1.1` | заголовок; расширения пакета отфильтрованы |
+| `pi-hermes-memory@0.11.0` | память и поиск по сессиям при наличии настройки |
+| `pi-live-theme@1.0.1` | выбор темы |
+| `@zhcsyncer/pi-tool-display-intent@0.10.1` | отображение работы инструментов |
+| `@juicesharp/rpiv-advisor@2.16.0` | дополнительное мнение модели |
+| `@juicesharp/rpiv-btw@2.16.0` | побочный вопрос в `/btw` |
+| `pi-codex-native-search@0.1.0` | нативный поиск провайдера Codex |
+| `@99percentpeople/pi-todo@1.2.10` | todo |
+| `pi-powerline-footer@0.22.0` | строка состояния |
+| `@mjfuertesf/pi-quota-status@0.2.0` | статус квот поддерживаемых провайдеров |
+| `pi-blackhole@0.5.20` | сжатие контекста и наблюдательная память |
+| `pi-codemode-compact@0.5.2` | компактное отображение codemode |
+| `pi-tps-footer@1.2.0` | скорость генерации в строке состояния |
+
+В настройках также включён встроенный `codemode`. Пакеты и внешние сервисы могут требовать отдельной конфигурации, зависимостей и разрешений. Если они есть в списке, это ещё не значит, что они работают. Проверяйте версии и фильтры по [settings.json](settings.json), а точный состав по перечню в `manifest.json`.
+
+</details>

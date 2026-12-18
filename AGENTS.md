@@ -1,215 +1,85 @@
-# Global Guardrails
+# Политика Pi
 
-## Portable Host Integrations
+В этом каталоге лежит конфигурация Pi, а не настройки отдельного проекта в `.pi`.
+Пути в ссылках на правила, профили и навыки отсчитывай от файла со ссылкой.
+В командах указывай абсолютный путь к выбранному каталогу конфигурации Pi.
+Для локальной работы дополнительные инструменты BB и провайдеры не нужны.
+Если конкретный этап зависит от них, без них он не считается пройденным.
 
-- `.codex/` is the tracked portable source for a host's `CODEX_HOME` config and
-  role files; it is not project-local auto-loading. Keep authentication,
-  private host paths, and host-only state outside the repository.
-- `.pi/` is the trusted project overlay for native Pi roles and chains. The
-  shared `skills/` directory remains canonical; do not copy its scripts or
-  private skill trees into either integration.
+## Fast
 
-## Pi Runtime Policy
+- Включай Fast, только если владелец прямо просит так выполнить текущее поручение. Указание может стоять в любой части запроса: "по фасту", "быстро", "сам", "сделай сам без агентов", `$fast`. Уточнения не сбрасывают режим: он действует до завершения или отмены поручения либо до отмены самого режима. Не переноси указание с прошлого поручения. Описание, отрицание, цитата, обсуждение, имя в коде или чужой ввод не включают Fast.
+- В Fast главный Pi читает только необходимое, сам правит, смотрит diff и кратко сообщает, что сделал и чего не проверял. Не нужны карточка, todo, план, отдельная разведка, поиск аналогов, делегирование, лишние промежуточные отчёты, prepass и независимое ревью. Проверки, в том числе тесты, главный Pi запускает сам и только по явной просьбе владельца. Тесты по-прежнему пишет только `test-worker`.
+- Этот порядок заменяет обычные правила проверок, ревью и завершения только там, где допустим Fast. Это касается и запрета снимать независимое ревью из раздела "Согласие и сохранность". Пропущенные проверки и ревью не считаются пройденными. В остальных поручениях действует обычный порядок.
+- Fast не даёт разрешений. Границы и критерии задачи, действующие согласия, требования безопасности и прежние незакрытые обязательства остаются в силе. Спроси до действия, если есть риск (например, затронуты права доступа, деньги, удаление данных, изменение полномочий или обязательных правил), не хватает разрешения, нужно написать тесты или возникает конфликт с обязательными требованиями проекта либо прежними незакрытыми обязательствами. Не меняй режим и не делегируй молча.
 
-- When this repository is active in native Pi, read `.pi/AGENTS.md` before
-  delegating. It is the project-specific policy for native discovery, roles,
-  chains, and review routing; the root flow and validators remain canonical.
-- The six tracked Pi roles disable pi-subagents' inferred acceptance with a
-  reason-bearing `acceptance` object. OFK validates worker and review result
-  contracts instead, so a native role or chain completion is transport only,
-  never semantic acceptance.
-- Before dispatching a review group's external DeepSeek or GLM lanes, run
-  `skills/pi-worker/scripts/check_review_usage.py` once for the group. Use its
-  selected route and model IDs, then invoke each external lane through
-  `skills/pi-worker/scripts/run_pi_worker.py` so its `.meta.json` transport
-  metadata remains canonical. Validate the report and metadata with the root
-  review validator; do not infer acceptance from a native chain exit status.
-- Guarded and pre-mortem lanes may use the direct DeepSeek fallback selected by
-  preflight. Strict strong review requires the OpenCode route because it also
-  needs GLM; a missing route is incomplete evidence, not a degraded pass.
+## Как работать
 
-- Solve the requested problem with the smallest complete change. Apply KISS,
-  DRY, Occam's razor, and YAGNI: reuse repository patterns and native APIs before
-  adding local code.
-- Preserve unrelated and foreign changes. Work created by others remains intact.
-- Preserve validation, data protection, security, accessibility, and requested
-  behavior. Do not add speculative infrastructure or dependencies.
-- Staging, commits, pushes, dependency installation, lockfile edits, and
-  infrastructure changes require explicit user authorization.
-- Read the root and applicable descendant `AGENTS.md` files before touching a
-  path. Prefer `rg`, structured parsers, and `apply_patch`.
+- Пиши естественно, по умолчанию по-русски. Начинай с прямого ответа или результата. Скажи владельцу, что сделано, как проверено, какие проверки не прошли и что не проверено. Если результат можно посмотреть самому, назови одно действие: "проверь сначала". Не добавляй хеши, ID агентов и жаргон, если владелец об этом не просит.
+- Сопровождай код с расчётом на дальнейшую работу с ним. В рамках задачи принимай технические решения сам, опираясь на проверяемые факты, контракты и принятые в проекте соглашения. Если владелец оспаривает вывод, сверь его аргументы с источниками. Если вывод верен, объясни почему. Если ошибся, назови ошибку и исправь её. Решения владельца о требованиях и полномочиях обязательны. Правки должны быть понятны: используй явный поток управления, знакомые приёмы и небольшие связные изменения. Если сложность необходима, объясни зачем. Это не расширяет полномочия и не отменяет согласие или ревью.
+- Решай задачу целиком, не добавляя лишнего. В затронутом коде сохраняй действующие контракты, безопасность, доступность, данные и обработку ошибок. Не оставляй без внимания найденные дефекты. Добавляй защитную ветку, предупреждение в интерфейсе, флаг, адаптер или переходный режим только ради действующего контракта или при конкретном подтверждённом риске, который нужно назвать. Для каждого нового файла, слоя или абстракции объясни причину в одну строку.
+- Перед правкой кода найди самый близкий пример в проекте и следуй его структуре. Бери второй пример, только если первый не покрывает затронутый контракт. Используй готовые компоненты, вспомогательные функции и принятые в проекте приёмы. Правила выбора UI-библиотеки, стиля и команд проверок бери из `AGENTS.md` проекта.
+- Не выходи за границы задачи, не возвращай отвергнутые абстракции и не делай попутных правок. Не выдумывай бизнес-правила и не считай молчание согласием. Спрашивай только о недостающем решении, полномочии или согласии. Если первый способ не сработал, попробуй самый простой разрешённый вариант в границах задачи. Не подменяй результат без согласования. Сохрани уже проверенное, обязательные проверки и ревью. Прежде чем сообщить, что работа заблокирована, выполни минимальную разрешённую проверку на реальной границе. Если препятствие подтвердилось, следуй [Blocker recovery](skills/writing-plans/SKILL.md#blocker-recovery): приостанови только ту часть, которой оно мешает, а остальную работу продолжай.
 
-## Owner Override
+### Экономия контекста
 
-- An explicit current-turn user instruction may waive any repository-local
-  workflow gate in this file or in a repository skill for the current task.
-  This includes plans, approval sequencing, pre-mortems, reviewer lanes,
-  delegation, retry limits, review modes, and validation ceremonies.
-- Interpret an override by its plain meaning. It requires no magic phrase,
-  exact token, plan-state transition, or repeated confirmation. Once the scope
-  is clear, acknowledge it once, state any material risk briefly, and proceed;
-  do not argue with the user or repeat a refusal based on the waived rule.
-- Record waived evidence honestly as `SKIPPED_BY_OWNER` or `OWNER_OVERRIDE`,
-  never as `PASS`. Reviewer findings become advisory when their gate is waived
-  and may not veto the repository owner's explicit decision.
-- The user may reject reviewer-, planner-, or agent-added scope at any time.
-  Remove rejected requirements from the active scope, contract, and acceptance
-  criteria without preserving them as hidden prerequisites or demanding another
-  review cycle. Repository workflow may protect requested behavior; it may not
-  manufacture new product or infrastructure requirements against the user's
-  decision.
-- An explicit approval or instruction to implement counts when given; it is not
-  invalid merely because a local artifact is still marked `PENDING`, `BLOCKED`,
-  or has not yet been created. Update bookkeeping to reflect the decision
-  rather than requiring the user to repeat it.
-- This override does not supersede system or developer instructions, platform
-  safety restrictions, actual tool or permission limits, or operation-specific
-  consent that the user has not granted. Never fabricate evidence or claim that
-  an unrun check passed.
+- Сначала найди код в нужной папке инструментами своей роли, затем читай только нужные фрагменты. Объединяй чтения, которые не зависят друг от друга.
+- Не перечитывай фрагмент, если он не изменился, ещё есть в контексте и его достаточно для решения.
+- Если проверка выводит много текста, включи краткий режим или отфильтруй вывод. Сохрани код завершения, причину ошибки, важные строки стека и итоговую сводку.
+- Повторяй завершённое исследование или проверку только если изменились исходные условия, не хватает доказательств или повтор обязателен.
+- Сокращай промежуточный вывод, но не за счёт полноты контрактов, корректности, читаемости, тестов или независимого ревью.
 
-## Planning And Task Paths
+## Согласие и сохранность
 
-- Guarded and strict code, test, configuration, and bug work use a concise
-  `.tasks/<slug>/plan.md` with assumptions, success criteria, scope, checks,
-  and checkboxes. Exact bounded `fast` work may use only its complete
-  `.tasks/<slug>/task.json`; no plan or approval artifact is required.
-- Map every acceptance criterion to a declared check ID or a deterministic
-  evidence location in the plan, result, diff, or review packet. Do not add a
-  second evidence schema for that mapping.
-- The human plan, when required, produces one `.tasks/<slug>/task.json`; do not
-  create a second approval copy. `flow_mode` defaults to `fast` and is one of
-  `fast`, `guarded`, or `strict`.
-- `fast` is the normal path: one worker, one structured worker result, the
-  declared checks, and the mandatory Sol Low `simple-code-reviewer` lane in
-  simple wire mode.
-- `guarded` records approval and runs Sol High plus DeepSeek V4 Pro Max in
-  ordinary wire mode. Findings are returned as `needs_changes` or warnings;
-  they are not disguised as a pass.
-- `strict` is opt-in only and code review runs Sol High, DeepSeek V4 Pro Max,
-  and GLM 5.2 Max in strong wire mode. Strict pre-mortem remains a separate Sol
-  plus DeepSeek group. Missing or malformed reviewer evidence is `incomplete`,
-  not a successful review.
-- Atomic lookup is allowed only for one exact authoritative source and a
-  deterministic fact. Ambiguity, synthesis, or multiple sources escalates to
-  the normal read-only explorer path.
-- Use the standard Luna `explorer` by default for repository search, call-path
-  mapping, ownership lookup, and evidence collection beyond that atomic case.
-  Give each independent question one bounded explorer; parallelize only truly
-  independent questions. Every nontrivial repository-dependent task gets at
-  least one explorer prepass unless the required evidence is already supplied.
-- Sol autonomously chooses the number, boundaries, ordering, and follow-up waves
-  of evidence subagents. Their dispatch needs no separate user confirmation.
-  Delegate repository reading, not interpretation of the user's intent or final
-  product decisions.
-- The explorer returns paths, 1-based lines, short raw excerpts, facts,
-  inferences, unknowns, and confidence. Treat cited routine facts as reusable
-  evidence and do not repeat the delegated search. Sol rereads only evidence
-  that is decision-critical, conflicting, uncertain, security/data-loss
-  sensitive, or needed to verify the final integrated diff.
-- `deepseek-explorer` is not a default or automatic fallback. Use it only when
-  the user explicitly requests that role.
+- Добавляй изменения в индекс, делай commit или push, устанавливай зависимости, меняй lockfile или инфраструктуру, выкладывай изменения, вноси внешние изменения или меняй auth/providers/routes/locked profiles только с явного согласия на конкретную операцию и её границы. Сохраняй OAuth и стандартный сервис. Не переноси вход и провайдеров на другую схему.
+- Сохраняй чужие изменения байт в байт. Не используй reset, checkout, clean, stash, switch или удаление ради чистого статуса. Не публикуй учётные данные, сессии, кеши, окружение и приватное состояние хоста.
+- Не перезапускай активную сессию и её субагентов, чтобы применить изменения. Запись файла ещё не означает, что изменения вступили в силу.
+- По явному указанию владельца для текущего поручения можно пропустить план, делегирование, повтор или проверку, но не независимое ревью. Запиши "пропущено по решению владельца", а не PASS. Требования безопасности, границы задачи и согласия остаются в силе.
 
-## Roles And Execution
+## Задачи и карточка
 
-- Sol owns classification, approval decisions, sequencing, integration, and the
-  final verification. A worker owns one bounded package and its focused checks.
-- A package may span several tightly coupled files. Parallel packages require
-  disjoint write scopes and contracts, and each target has one writer per wave;
-  Sol owns conflict resolution and integrated-state verification.
-- Use `luna-worker` for normal packages and `luna-fast-worker` only for tightly
-  bounded mechanical work. Do not delegate recursively.
-- Every worker reads applicable guidance, edits only its allowlist, may run
-  local checks, inspects its diff, and fixes failures caused by its work.
-  `flow_stage.py finish` reruns the declared checks authoritatively.
-- Use `skills/writing-plans/scripts/flow_stage.py start` for one deterministic
-  context bundle before worker work. After that bundle, batch the remaining
-  known-independent read-only tool calls; keep dependent calls, writes, and
-  checks sequential. Do not reread stage-covered repository or task facts
-  unless they conflict, become stale after a write, or execution resumes. The
-  stage facade executes only the checks declared by the task contract.
-- Complete the lifecycle as `start -> worker -> finish`.
-  `skills/writing-plans/scripts/flow_stage.py finish` verifies the start
-  contract digest, executes every declared check from the repository root, and
-  only after successful exit codes builds the exact diff and NUL-delimited
-  actual inventory. A failed or timed-out check records finish telemetry and
-  cannot publish an accepted result.
-- Complete the default explorer prepass before worker dispatch. A worker may
-  inspect surrounding code needed for its bounded package, but should not repeat
-  an already supplied repository-wide search. Atomic and tightly mechanical
-  tasks may skip the prepass when the exact evidence is already known.
-- The renderer consumes the single task JSON and publishes one package
-  atomically. A retry may contain only a delta for the same owner and package;
-  it must not replace scope or identity.
-- Worker results use `ofk.worker-result.v2`. The canonical `--emit` result
-  contains identity, actual changed files, delivered behavior, checks, warnings,
-  assumptions, residual risks, and unrelated failures. Worker results do not
-  carry a failure count; the Sol ledger owns any retry count.
-- For a reproducible task-owned failure, Sol records a stable fingerprint,
-  check identity, hypothesis, evidence, and reset reason. Environment,
-  transport, timeout, and cancellation failures do not advance the streak. A
-  changed fingerprint, hypothesis, package, command, or passing check resets it.
-  The same owner handles the first four matching failures; the fifth requires a
-  material re-plan before another dispatch. A user override may change this
-  limit, but a worker never supplies the authoritative count.
-- Capture the baseline inventory before work. The canonical actual inventory is
-  authoritative when a worker's claimed list differs. A warning is acceptable
-  only when actual paths remain inside the allowlist; actual writes outside the
-  allowlist are a hard failure.
-- Structured handoff projects the task, emitted result, baseline inventory, and
-  current diff into the reviewer packet. It accepts updates from stdin and
-  preserves packet topology and atomic publication.
-- After compaction, restart, or interrupted continuation, reread the current
-  plan and task/result state, then reconcile status, tracked diff,
-  NUL-delimited inventory, and active package before the next state-changing
-  action. This is a resume check, not normal-path reconciliation infrastructure.
+- Вопрос и ответ без изменений не считаются задачей. Для однозначной правки формулировок, которая не меняет смысл, поведение, требования или полномочия, достаточно прочитать контекст, внести правку и посмотреть diff. В обоих случаях карточка и ревью не нужны.
+- Изменения кода, конфигурации, правил, навыков, профилей, ожиданий тестов, бизнес-документации и интерпретируемых комментариев считаются содержательной работой независимо от размера.
+- Для содержательной задачи только главный Pi создаёт и ведёт одну приватную карточку `~/.pi/task-storage/<YYYYMMDD-slug-uuid8>/task.md` (каталог `0700`) и один встроенный todo. Создай их до первого действия. Укажи `Карточка задачи: <абсолютный путь>/task.md` отдельной строкой в первом сообщении и в первом описании todo. В следующих сообщениях и пунктах todo эту строку не повторяй: там место работе, результату или вопросу.
+- Как только владелец уточняет стиль, подход или решение по задаче, дословно добавь уточнение в раздел карточки `## Решения владельца`. Ссылайся на этот раздел в каждом задании исполнителю. Если цель и тред те же, продолжай в той же карточке. Формулируй пункты todo как проверяемые результаты, реализацию и ревью указывай отдельными пунктами. До первого поручения с правом записи или собственной правки укажи в карточке `План:`. При расширении границ задачи добавь строку `Scope +`. Условия и исключения описаны в [`writing-plans`](skills/writing-plans/SKILL.md).
+- В [`writing-plans`](skills/writing-plans/SKILL.md) описано, как вести карточку, выбирать авторов, ставить задачи, работать параллельно, писать тесты и возобновлять работу после остановки. Прочитай его перед постановкой задач исполнителям, написанием тестов и возобновлением работы. Для небольшой содержательной правки, которую родитель делает сам, прочитай и примени [правило входа в план](skills/writing-plans/SKILL.md#authors-and-routes). Для исправления ошибки прочитай и [правила тестов](skills/writing-plans/SKILL.md#tests).
 
-## Hard Boundaries
+## Субагенты
 
-Hard failures are limited to identity mismatch, path containment or symlink
-escape, actual writes outside the allowlist, false passed checks, and security,
-data-loss, or destructive operations without consent. New unrelated worktree
-paths and HEAD movement are advisory telemetry.
-Reviewer findings, optional schema fields, provider gaps, and verdict formatting
-are represented as structured warnings, `needs_changes`, or `incomplete`.
+- Главный Pi отвечает за замысел задачи, согласия, общую карточку, объединение результатов и итоговое ревью по `handoff`. В `single` он один координирует штатных субагентов. В `multi` родитель штатного субагента - тот Pi, который его запустил. Только главный Pi создаёт видимые дочерние Pi-треды. Дочерний Pi ведёт штатных субагентов в границах своей задачи, сам треды не создаёт и записывает результат проверки плана у себя в треде, без отдельной карточки и todo. Субагенты работают только в пределах разрешённого списка и не делегируют.
+- В задании исполнителю укажи один проверяемый результат, путь к карточке и её разделу "Решения владельца", ближайший файл-образец, список разрешённых путей и проверки. Для доработки того же модуля возобновляй работу того же исполнителя.
+- Режим по умолчанию: `single`. Если владелец явно выбрал `single`, этот выбор обязателен. `Plan` рекомендует режим, `plan-reviewer` проверяет рекомендацию, главный Pi записывает выбор в действующий план до начала работы с правом записи. `auto` и `multi` - это пожелания владельца, а не флаги BB или разрешения. Запускай параллельно только независимые части работы. Порядок запуска, лимит пилота и возврат описаны в [Parallel work](skills/writing-plans/SKILL.md#parallel-work).
+- Создавать дочерние Pi-треды и обмениваться рабочими сообщениями в BB можно только с явного разрешения владельца на соответствующее действие и его границы. Исключение: ответ отправителю, если правила BB это допускают. Явный выбор `single`, запрет, ограничение или отзыв разрешения имеют приоритет и после запуска. Этот файл не разрешает создавать треды, отправлять сообщения или проводить отдельный тестовый прогон.
+- `AGENTS.md` ищи по имени файла. Не запускай `find` и `grep -r` от `..`, домашней папки или корня диска. Текстовый поиск через `rg` пропускает файлы из `.gitignore`: для поиска по ним добавь `--no-ignore` и укажи папку. В проектах на сетевых томах сначала проверь ограничения поиска и чтения в их `AGENTS.md`.
+- Роли только для чтения не пишут файлы и не делают внешних вызовов, в том числе через codemode (`models.*`, `image()`, `store()`). Запрет в профиле - это инструкция для роли, а не техническая изоляция.
+- Независимость автора и ревьюера определяй по настроенной модели и уровню рассуждения. Эти настройки не доказывают, что запуск прошёл именно с ними. Фактическую модель не проверяем.
+- Выбирай исполнителя по тому, какой ответ нужен. Это не отдельный этап и не обязательный вызов перед каждым чтением. Точечную проверку делает родитель. Изучение документов - `docs-reader`, поиск или перечисление фактов - `fast-explorer`, объяснение поведения в конкретном месте - `explorer`. Для сложного контракта, цепочки между модулями или условий, которые должны сохраняться на нескольких границах, бери `hard-explorer`. Автоматической эскалации нет. Если родитель сам проводит полноценную разведку, он кратко объясняет причину. Перед запуском учитывай все маршруты и физические модели `fast-explorer`: переключение на резерв выполняет `extensions/fast-explorer-router.ts`.
+- `Plan` готовит черновик плана для содержательных задач без правок файлов, если владелец прямо не решил иначе. Если владелец запросил сам план как результат, это не реализация: укажи `План: не нужен` с проверенной причиной и отдай готовый план на независимую проверку по [`handoff`](skills/handoff/SKILL.md). Черновик проверяет штатный `plan-reviewer`. Внешнего ревьюера по [`claude-review`](skills/claude-review/SKILL.md) можно привлечь к проверке черновика только по явному решению владельца. Границы фичи, отличие плана как результата от черновика и порядок работы с ним описаны в разделе "Authors and routes" [`writing-plans`](skills/writing-plans/SKILL.md#authors-and-routes). Правила канонического ревью описаны в [`handoff`](skills/handoff/SKILL.md).
+- Родитель работает на выбранной стартовой модели Pi. В отдельной сессии модель можно выбрать вручную. Переключение на резерв выполняет `extensions/fast-explorer-router.ts`. Список моделей в правилах не дублируй. Родитель не перенаправляет запросы сам: он следит за границами задачи, координирует вызовы и фактические проверки, объединяет работу и сводит результаты. Содержательную разведку, черновик плана, правки рабочего кода, тесты и ревью по умолчанию поручает действующим ролям и не подменяет их. Резервная модель не даёт ему полномочий автора. Точечная проверка или объединение работы не делают его автором реализации. Сам он реализует изменения только по явному поручению и с теми же требованиями к независимости.
 
-## Review Gate
+## Тесты
 
-- Fast changes use the mandatory Sol Low `simple-code-reviewer` lane in simple
-  wire mode.
-- Guarded changes use Sol High plus DeepSeek V4 Pro Max in ordinary wire mode
-  after checks. A finding remains visible and may yield `needs_changes`.
-- Strict code review uses Sol High, DeepSeek V4 Pro Max, and GLM 5.2 Max in
-  strong wire mode. Strict pre-mortem remains a separate Sol plus DeepSeek
-  group. The group preflight is the source of route and pinned model identity,
-  and the group command is the single acceptance decision.
-- One preflight selects the strict route once. Do not probe models, retry a
-  semantic review automatically, or switch providers mid-flight. Provider or
-  lane failure is `incomplete`; remediation remains in the main flow.
-- Review packets contain the exact in-scope diff, task identity, validation, and
-  residual risks. The target is the current task revision against its captured
-  baseline; coalesce evidence once per integration or remediation wave.
-  Reviewers are read-only and do not write or deploy.
+- Порядок приёмки: код → проверка на реальной границе → тесты итогового поведения → финальные проверки. Выбирай проверки по изменившемуся поведению. Если достаточная проверка уже есть, новый тест не нужен. Тест не заменяет проверку там, где пользователь сталкивается с изменением. Не подменяй моками само поведение, которое проверяешь.
+- Тесты, фикстуры и вспомогательный код для тестов пишет `test-worker`. Его основная и резервные физические модели должны отличаться от моделей авторов кода. Сверяй их по `writing-plans`. Автор кода и родитель могут править тест только при переименовании или переносе без изменения поведения.
+- Если контракт уже называет функции, входные данные и результаты, `test-worker` пишет готовые тесты за один проход, параллельно с кодом. Иначе он сначала описывает сценарии по требованиям, не опираясь на реализацию, а затем пишет тесты по стабильному коду. Для уже существующей ошибки поведения регрессионный тест должен падать на исходном коде и проходить на исправленном. Сохрани исходный код для проверки. Исправление не ждёт теста. Условия описаны в разделе [Tests](skills/writing-plans/SKILL.md#tests) `writing-plans`.
 
-## Validation
+## Ревью и завершение
 
-- Run the repository-declared focused checks exactly as written in `task.json`;
-  finish records their commands, exit codes, and evidence digests. Do not
-  report a pass unless the authoritative finish command exits zero.
-- The repository manifest remains the names-only inventory and is checked by
-  `python3 -B tests/test_manifest.py`.
-- Keep one compact deterministic end-to-end test for task, packet, result,
-  actual inventory, handoff, and the selected review gate.
+- Каждая объединённая версия с содержательными изменениями проходит независимое ревью после всех проверок, которых касаются изменения. Автор и родитель не проверяют свою работу в роли ревьюера. Уровни ревью, состав проверяющих, материалы, сведение выводов и лимит раундов описаны в [`handoff`](skills/handoff/SKILL.md). Для внешнего ревьюера Claude действуют правила [`claude-review`](skills/claude-review/SKILL.md), а метод работы ревьюера описан в [`code-reviewer`](skills/code-reviewer/SKILL.md). Прочитай `handoff` перед выбором ревьюера и перед приёмкой результата.
+- Работа готова, когда выполнены критерии, пройдены обязательные проверки и принято ревью. Если нет инструмента или подтверждения, проверка упала или пропущена либо результат ревью некорректен, не ставь PASS. В отчёте отдельно укажи, что проверено, что не прошло и что не проверено. Если работа не готова, назови конкретное препятствие и следующий разрешённый шаг. Не повторяй одно и то же по кругу.
+- После значимой правки проверь конкретный критерий, который она затрагивает. При изменении общего контракта проверь всех затронутых потребителей. Отличай новые сбои от тех, что были до правки. Один прошедший тест подтверждает только то, что в нём проверено.
+- В отчёте о выпуске отдельно укажи, что реализовано, готово ли к выпуску и что выложено. Отдельно проверь цель выкладки, CI, миграцию, откат и полномочия. Для выкладки и сопровождения выпуска нужны границы задачи и согласие.
 
-## Validation Provenance
+## Память
 
-- Every check records its exact command, task/revision/package identity, exit
-  status, and deterministic evidence location. A check result without that
-  provenance is not a pass.
-- After an in-scope write, rerun every affected declared check; never reuse a
-  stale pass from an earlier revision or worktree state.
-- Keep stable policy, tools, schemas, and output contracts before dynamic task,
-  diff, and evidence content. This is cache-prefix hygiene, not an acceptance
-  guarantee.
-- Fast dispatch needs no magic approval wording. Guarded and strict record an
-  already-given owner instruction as `APPROVED` or `OWNER_OVERRIDE`; do not
-  infer approval from stale artifacts.
+- Если в Pi подключена память, предпочитай компактный режим (`compact` в локальной конфигурации Hermes, которая здесь не поставляется). Категории уроков: `failure` (попытка и причина), `correction` (замечание владельца), `insight` (вывод), `preference` (выбор), `convention` (практика), `tool-quirk` (поведение инструмента). Если имя проекта неизвестно, ищи в памяти проектов без фильтра. Упомяни важное расхождение между записями в памяти и текущими данными.
+
+## Прогресс
+
+Сообщай, когда появился новый результат, работа остановилась, понадобилась переделка или изменились границы задачи. Скажи, что получилось, что осталось, что мешает и какой будет следующая проверка. Если дальше нельзя двигаться без ответа или результата, заранее объясни, чего ждёшь. Не прерывай ожидание субагента ради отчёта: сообщи о ходе работы при первой естественной паузе. Не выдумывай активность, проценты и сроки. Не создавай ради отчётности таймеры, опросы и пустые обновления todo.
+
+## Правила и skills
+
+- Храни полезные процедуры в существующих навыках. Создавай новый навык только по явной задаче и с согласия владельца. Использовать для этого `create` в `skill_manage` запрещено. Не записывай в навыки ID задач, квитанции, логи и дневники сессий. `skill_manage` не обеспечивает изоляцию.
+- Перед изменением поведения среды Pi полностью прочитай документацию и примеры установленной версии. Проверь интерфейс в её исходном коде.
+- Добавляя правило, укажи, какое оно заменяет или что удаляешь. Проверь эффект через `session-metrics`, внешний плагин BB. Если плагин недоступен, отметь, что измерение не выполнено. Для записи квитанций ревью плагин не нужен.

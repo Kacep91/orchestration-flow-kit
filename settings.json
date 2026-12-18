@@ -1,0 +1,97 @@
+{
+  "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6.3-astra",
+  "defaultThinkingLevel": "high",
+  "enabledModels": [
+    "command-code/meta/muse-ember-1.1",
+    "@(!(moonshotai|zai))/**",
+    "moonshotai/kimi-k3",
+    "neuraldeep/qwen4-35b-a3b",
+    "neuraldeep/qwen4-35b-a3b-noreason"
+  ],
+  "defaultTools": [
+    "+codemode"
+  ],
+  "quietStartup": true,
+  "clearOnStart": true,
+  "packages": [
+    "npm:@gotgenes/pi-subagents@26.0.2",
+    "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
+    {
+      "source": "npm:@juicesharp/rpiv-web-tools@2.16.0",
+      "extensions": []
+    },
+    {
+      "source": "npm:@plannotator/pi-extension@0.29.30",
+      "extensions": []
+    },
+    "npm:@siva-sub/pi-docparser@3.3.0",
+    "npm:codex-dollar-autcomplete@0.1.2",
+    {
+      "source": "npm:pi-cc-header@1.1.1",
+      "extensions": []
+    },
+    "npm:pi-hermes-memory@0.11.0",
+    "npm:pi-live-theme@1.0.1",
+    "npm:@zhcsyncer/pi-tool-display-intent@0.10.1",
+    "npm:@juicesharp/rpiv-advisor@2.16.0",
+    "npm:@juicesharp/rpiv-btw@2.16.0",
+    "npm:pi-codex-native-search@0.1.0",
+    "npm:@99percentpeople/pi-todo@1.2.10",
+    "npm:pi-powerline-footer@0.22.0",
+    "npm:@mjfuertesf/pi-quota-status@0.2.0",
+    "npm:pi-blackhole@0.5.20",
+    "npm:pi-codemode-compact@0.5.2",
+    "npm:pi-tps-footer@1.2.0"
+  ],
+  "theme": "dark",
+  "markdown": {
+    "mermaid": "final"
+  },
+  "powerline": {
+    "preset": "default",
+    "separator": "dot",
+    "placement": "above",
+    "welcome": false,
+    "model": {
+      "display": "qualified"
+    },
+    "context": {
+      "format": "full"
+    },
+    "layout": {
+      "left": [
+        "model",
+        "thinking",
+        "context_pct",
+        "custom:quota",
+        "custom:tps",
+        "session"
+      ],
+      "right": [],
+      "secondary": []
+    },
+    "customItems": [
+      {
+        "id": "quota",
+        "statusKey": "quota-status",
+        "position": "left",
+        "selfColorize": true
+      },
+      {
+        "id": "tps",
+        "statusKey": "0-tps",
+        "position": "left",
+        "selfColorize": true
+      }
+    ]
+  },
+  "tuiMode": "regular",
+  "steeringMode": "all",
+  "followUpMode": "all",
+  "modelThinkingLevels": {
+    "command-code/meta/muse-ember-1.1": "high",
+    "command-code/meta/muse-ember-1.1:free": "high",
+    "openai-codex/gpt-6.3-astra": "low"
+  }
+}

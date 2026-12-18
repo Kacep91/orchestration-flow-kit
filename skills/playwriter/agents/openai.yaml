@@ -1,4 +1,0 @@
-interface:
-  display_name: "Playwriter"
-  short_description: "Validate browser UI through Playwriter Chrome automation"
-  default_prompt: "Use $playwriter to validate UI after frontend fixes through a Playwriter-controlled browser session."
